@@ -1,5 +1,7 @@
 # Building
 
+Run these commands from the `decomp/` directory.
+
 ## Requirements
 - Linux (the build runs the Windows compiler through wibo)
 - Python 3 with `pyelftools` and `pip` (`tools/build_wibo.sh` installs the `libclang` bindings with it)
@@ -29,7 +31,7 @@
    ```
 
 ## Matching The Header
-Optional: put your own ARM7 BIOS dump at `arm7_bios.bin` in the repository root and `dsd` writes the header field at
+Optional: put your own ARM7 BIOS dump at `decomp/arm7_bios.bin` and `dsd` writes the header field at
 0x6C itself. Without it, `tools/fix_header.py` writes your base ROM's value there and recomputes the header checksum.
 Either way the ROM matches.
 
