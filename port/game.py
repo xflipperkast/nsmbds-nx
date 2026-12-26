@@ -2,6 +2,7 @@
 import ast
 import re
 import sys
+from adapt import adapt
 from pathlib import Path
 
 target = sys.argv[1]
@@ -22,7 +23,7 @@ scopes = {
 }
 
 def wide(m):
-    text = ''.join(ast.literal_eval(s[1:]) for s in re.findall(r'L"(?:[^"\\]|\\.)*"',m[0]))
+    text = ''.join(ast.literal_eval(re.sub(r'\\x(?=[0-9a-fA-F]{4})',r'\\u',s[1:])) for s in re.findall(r'L"(?:[^"\\]|\\.)*"',m[0]))
     return '{'+','.join(str(ord(c)) for c in text)+'}'
 
 def prepare(p, s):
@@ -33,7 +34,9 @@ def prepare(p, s):
             lines[start-1] = '{ '+lines[start-1]
             lines[end-1] = '} '+lines[end-1]
         s = ''.join(lines)
-    s = s.replace('__option(dont_inline)', '0').replace('mThirdValues[];', 'mThirdValues[0];')
+    s = s.replace('__option(dont_inline)', '0').replace('mThirdValues[];', 'mThirdValues[1];')
+    if p.name == 'world_object.cpp':
+        s = re.sub(r'^extern "C" (?=.*\(\*g(?:NearestFinder|LessFunc)Table)', 'extern ',s,flags=re.M)
     if p.suffix == '.h':
         s = re.sub(r'^extern ((?:const s16 FX_SinCosTable_\[\]|TileMapView \*gTileMapView|const MtxFx43 gNoRotationMatrix);)',r'#ifdef __cplusplus\nextern "C" {\n#endif\nextern \1\n#ifdef __cplusplus\n}\n#endif',s,flags=re.M)
     if p.suffix == '.cpp':
@@ -49,7 +52,7 @@ def prepare(p, s):
     s = s.replace('volatile SubBg2Control','SubBg2Control').replace('volatile Bg1ControlWord','Bg1ControlWord')
     if p.name == 'frame_heap_head_block_resize.c':
         s = s.replace('g = f - b;', 'g = f - (u8 *)b;')
-    return s
+    return adapt(p,s)
 
 def write(path, data):
     if not path.exists() or path.read_text()!=data:
@@ -60,8 +63,12 @@ for folder in ['src','libs','include']:
     for path in sorted((src/folder).rglob('*')):
         if path.suffix not in ['.cpp','.c','.h']: continue
         p = path.relative_to(src)
-        if p.name in ['array_new.cpp','array_construct.cpp','array_elements_reverse_call.cpp','range_backwards_call.cpp','array_cleanup.cpp']: continue
+        if p.name in ['second_startup_screen.cpp','array_new.cpp','array_construct.cpp','array_elements_reverse_call.cpp','range_backwards_call.cpp','array_cleanup.cpp']: continue
         write(out/p,prepare(p,path.read_text()))
         if p.suffix != '.h':
-            rules += [f'build obj/{p}.o: compile {p}', '  cc = '+('g++ -std=gnu++14' if p.suffix=='.cpp' else 'gcc -std=gnu11')]
+            # FileSlot and several scene objects clear reusable storage in destructors.
+            rules += [f'build obj/{p}.o: compile {p}', '  cc = '+('g++ -std=gnu++14 -flifetime-dse=0' if p.suffix=='.cpp' else 'gcc -std=gnu11')]
 write(out/'build.ninja','\n'.join(rules)+'\n')
+write(out/'game.rsp','\n'.join(line.split(':')[0][6:] for line in rules if line.startswith('build '))+'\n')
+table = (src/'src/ov129/multi_missile_scene_data.s').read_text()
+write(out/'pointers.S',table.replace('.word ','.long ')+'\n')

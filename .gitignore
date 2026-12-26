@@ -7,3 +7,5 @@ build/
 *.nro
 *.nso
 *.elf
+__pycache__/
+*.rgba

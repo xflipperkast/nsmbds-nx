@@ -1,0 +1,186 @@
+// Native ILP32 game services. This file is linked with the original game, never libnx.
+#include <stdint.h>
+typedef uint8_t u8;
+typedef uint32_t u32;
+typedef uint64_t u64;
+typedef int32_t s32;
+typedef int64_t s64;
+#define REG(t,x) (*(volatile t *)(0x84000000u+(x)))
+extern u32 host(u32 event,u32 a,u32 b,u32 c);
+extern int _Z9nsmb_mainv(void);
+extern void *CreateMainHeapInBlock(void *,s32);
+extern void *AllocFromCurrentHeapEx(u32,s32);
+extern void _ZdlPv(void *);
+extern void *memcpy(void *,const void *,u32);
+extern void *memset(void *,int,u32);
+u8 *nx_rom=(u8*)0x98000000u;
+u32 nx_keys,nx_touch;
+u64 nx_ticks;
+void (*nx_irq)(u32);
+u8 gMenuCommonArchiveMemory[0xb99c],gMessageCommonArchiveMemory[0x4dd4],gSoundArchiveMemory[0x1d20];
+void *gMicReadPtr;
+static unsigned char save[8192];
+static u32 dirty;
+void nx_log(const char *msg,u32 value){host(2,(u32)msg,value,0);}
+void nx_heap(void){CreateMainHeapInBlock((void*)0x94000000u,0x2000000);}
+void * _Znaj(u32 size){return AllocFromCurrentHeapEx(size,4);}
+void _ZdlPvj(void *p,u32 size){if(p)_ZdlPv(p);}
+void _ZdaPvj(void *p,u32 size){if(p)_ZdlPv(p);}
+void _ZdaPv(void *p){if(p)_ZdlPv(p);}
+int nx_save(u32 src,u32 dst,u32 len,u32 type){
+    if(len>sizeof save)return 0;
+    if(type==6 && src<=sizeof save-len)memcpy((void*)dst,save+src,len);
+    else if(type==8 && dst<=sizeof save-len){memcpy(save+dst,(void*)src,len); dirty=1;}
+    else return 0;
+    return 1;
+}
+void nx_frame(void){
+    if(dirty && host(3,(u32)save,sizeof save,0))dirty=0;
+    nx_keys=host(1,(u32)&nx_touch,0,0);
+    REG(uint16_t,0x130)=~nx_keys&1023;
+    *(volatile uint16_t*)0x827fffa8u=(~(nx_keys>>10)&3)|0x40;
+    nx_ticks+=8753;
+    if(nx_irq)nx_irq(0);
+}
+void nx_gx(u32 addr,u32 data){host(4,addr,data,0);}
+void nx_fifo(const void *src,u32 len){host(5,(u32)src,len,0);}
+void nx_copy(const void *src,void *dst,u32 n){
+    if((u32)dst>=0x06000000 && (u32)dst<0x06900000)dst=(void*)((u32)dst+0x80000000u);
+    if((u32)dst>=0x84000400u && (u32)dst<0x84000600u){
+        if((u32)dst==0x84000400u)nx_fifo(src,n);
+        else for(u32 i=0;i<n/4;i++)nx_gx((u32)dst,((u32*)src)[i]);
+    }else if(n)memcpy(dst,src,n);
+}
+void nx_fill(u32 value,void *dst,u32 n){for(u32 i=0;i<n/4;i++)((u32*)dst)[i]=value;}
+void FillWordPairs(u32 a,u32 b,u32 *dst,u32 n){for(u32 i=0;i<n/4;i++)dst[i]=(i&1)?b:a;}
+void MI_CpuFill8(void*d,u32 v,u32 n){if(n)memset(d,v,n);}
+#define ALIAS(f,g) extern __typeof__(g) f __attribute__((alias(#g)))
+ALIAS(MIi_CpuClear32,nx_fill); ALIAS(MIi_CpuClearFast,nx_fill);
+ALIAS(MI_CpuCopy8,nx_copy); ALIAS(MIi_CpuCopy32,nx_copy); ALIAS(MIi_CpuCopyFast,nx_copy); ALIAS(MIi_CpuSend32,nx_copy);
+#define COPY(n) void MI_Copy##n##B(const void*s,void*d){nx_copy(s,d,n);}
+COPY(32) COPY(36) COPY(48) COPY(64)
+void MI_Zero36B(void*d){memset(d,0,36);}
+u32 MI_SwapWord(u32 value,u32 *ptr){u32 old=*ptr;*ptr=value;return old;}
+void GX_SendFifo48B(const void*src){nx_fifo(src,48);}
+struct lz {u8 *out;s32 remain;uint16_t tmp;u8 count,flags,bits,first,pending;};
+int MI_ReadUncompLZ8(struct lz *s,const u8 *p,u32 n){
+    while(s->remain>0 && n){
+        if(!s->bits){s->flags=*p++;n--;s->bits=8;continue;}
+        if(s->flags&128){
+            if(!s->pending){s->first=*p++;n--;s->pending=1;continue;}
+            int off=((s->first&15)<<8)+(*p++)+1;
+            n--;s->pending=0;
+            for(int i=3+(s->first>>4);i && s->remain>0;i--,s->remain--){*s->out=s->out[-off];s->out++;}
+        }else{*s->out++=*p++;s->remain--;n--;}
+        s->bits--;s->flags<<=1;
+    }
+    return s->remain;
+}
+void MI_UncompressLZ8(const u8 *src,u8*dest){
+    struct lz state={dest,(src[1]|src[2]<<8|src[3]<<16)};
+    MI_ReadUncompLZ8(&state,src+4,0xffffffff);
+}
+ALIAS(UncompressToHalfwords,MI_UncompressLZ8);
+u64 nx_div(int rem){
+    int mode=REG(uint16_t,0x280)&3;
+    s64 a=REG(s64,0x290),b=REG(s64,0x298);
+    if(!mode)a=(s32)a;
+    if(mode<2)b=(s32)b;
+    if(!b)return rem?a:(a<0?1:-1);
+    if(b==-1)return rem?0:-(u64)a;
+    return rem?a%b:a/b;
+}
+u32 nx_sqrt(void){
+    u64 v=REG(u64,0x2b8),r=0;
+    if(!(REG(uint16_t,0x2b0)&1))v=(u32)v;
+    for(u64 bit=1ull<<62;bit;bit>>=2){
+        if(v>=r+bit){v-=r+bit;r=(r>>1)+bit;}else r>>=1;
+    }
+    return r;
+}
+int _s32_div_f(int a,int b){return b?a/b:0;}
+u32 _u32_div_f(u32 a,u32 b){return b?a/b:0;}
+int OsCountZeroBits(u32 n){return n?__builtin_clz(n):32;}
+#define ID(r,c) void MTX_Identity##r##c##_(s32*d){memset(d,0,4*r*c);for(int i=0;i<c;i++)d[i*(c+1)]=4096;}
+ID(2,2) ID(3,3) ID(4,3) ID(4,4)
+#define ROT(axis,r,i,j) void MTX_Rot##axis##r##3_(s32*d,s32 s,s32 c){ MTX_Identity##r##3_(d);d[4*i]=d[4*j]=c;d[3*i+j]=s;d[3*j+i]=-s;}
+ROT(X,3,1,2) ROT(Y,3,2,0) ROT(Z,3,0,1)
+ROT(X,4,1,2) ROT(Y,4,2,0) ROT(Z,4,0,1)
+void MTX_Copy33To43_(const s32*s,s32*d){memcpy(d,s,36);memset(d+9,0,12);}
+void MTX_Copy43To44_(const s32*s,s32*d){for(int i=3;i>=0;i--){for(int j=2;j>=0;j--)d[4*i+j]=s[3*i+j];d[4*i+3]=i==3?4096:0;}}
+void MTX_Copy44To43_(const s32*s,s32*d){for(int i=0;i<4;i++)for(int j=0;j<3;j++)d[3*i+j]=s[4*i+j];}
+void MTX_Scale43_(s32*d,s32 x,s32 y,s32 z){memset(d,0,48);d[0]=x;d[4]=y;d[8]=z;}
+u32 OS_GetProcMode(void){return 0x1f;}
+u32 OS_GetDTCMAddress(void){return 0x827e0000;}
+u32 OS_GetLockID(void){return 1;}
+#define EMPTY(f) int f(void){return 0;}
+EMPTY(DC_FlushAll) EMPTY(DC_FlushRange) EMPTY(DC_InvalidateRange) EMPTY(DC_StoreAll)
+EMPTY(DC_StoreRange) EMPTY(DC_WaitWriteBufferEmpty) EMPTY(IC_InvalidateAll) EMPTY(IC_InvalidateRange)
+EMPTY(InvalidateEntireDataCache) EMPTY(EnableIrqAndFiq) EMPTY(OS_EnableInterrupts)
+EMPTY(OS_DisableInterrupts) EMPTY(OS_DisableInterrupts_IrqAndFiq) EMPTY(OS_RestoreInterrupts)
+EMPTY(OS_RestoreInterrupts_IrqAndFiq) EMPTY(OS_ReleaseLockID) EMPTY(OS_SpinWait) EMPTY(SVC_WaitByLoop)
+EMPTY(MicWaitBusy) EMPTY(RtcWaitBusy) EMPTY(ThreadInitContext) EMPTY(OS_SaveContext)
+EMPTY(OS_UnLockCartridge)
+void HaltWithRegisters(void){host(0,(u32)__builtin_return_address(0),0,0);}
+ALIAS(HaltWithStackSnapshot,HaltWithRegisters);
+ALIAS(OS_Halt,HaltWithRegisters);
+ALIAS(OS_LoadContext,HaltWithRegisters);
+ALIAS(OSi_DoBoot,HaltWithRegisters);
+ALIAS(DGTi_hash2_arm4_small,HaltWithRegisters);
+#ifdef __aarch64__
+void *memcpy(void *dst,const void *src,u32 len){
+    for(u32 i=0;i<len;i++)((u8*)dst)[i]=((const u8*)src)[i];
+    return dst;
+}
+void *memset(void *dst,int value,u32 len){
+    for(u32 i=0;i<len;i++)((u8*)dst)[i]=value;
+    return dst;
+}
+ALIAS(_Znam,_Znaj);
+ALIAS(_ZdlPvm,_ZdlPvj);
+ALIAS(_ZdaPvm,_ZdaPvj);
+EMPTY(atexit)
+void *__dso_handle;
+EMPTY(__cxa_atexit)
+#endif
+int __cxa_guard_acquire(u8*p){return !*p;}
+void __cxa_guard_release(u8*p){*p=1;}
+// Read the three embedded archives from the ROM's backwards-compressed ARM9 data.
+// None of the ARM9 instructions are executed.
+static void archives(void){
+    u32 *h=(u32*)nx_rom;
+    u8 *base=(u8*)0x82000000u;
+    memcpy(base,nx_rom+h[8],h[11]);
+    u8 *end=base+h[11];
+    u32 b=((u32*)end)[-2];
+    u8 *stop=end-(b&0xffffff),*src=end-(b>>24),*dst=end+((u32*)end)[-1];
+    while(src>stop){
+        u8 flags=*--src;
+        for(int i=0;i<8 && src>stop;i++,flags<<=1){
+            if(flags&128){
+                int first=*--src;
+                int off=((first&15)<<8)+*--src+3;
+                for(int n=3+(first>>4);n;n--){--dst;*dst=dst[off];}
+            }else *--dst=*--src;
+        }
+    }
+    memcpy(gMenuCommonArchiveMemory,base+0x26ce0,sizeof gMenuCommonArchiveMemory);
+    memcpy(gMessageCommonArchiveMemory,base+0x3267c,sizeof gMessageCommonArchiveMemory);
+    memcpy(gSoundArchiveMemory,base+0x37450,sizeof gSoundArchiveMemory);
+    memset(base,0,0x100000);
+}
+void game_start(void){
+    archives();
+    memset(save,255,sizeof save);
+    host(6,(u32)save,sizeof save,0);
+    REG(uint16_t,0x130)=1023;
+    REG(u32,0x600)=0x06000000;
+#ifdef __aarch64__
+    extern void (*ctors_start[])(void),(*ctors_end[])(void);
+    for(void (**fn)(void)=ctors_start;fn<ctors_end;fn++)(*fn)();
+#endif
+    nx_log("Starting game",0);
+    extern void _Z29InitOsCardCallbackAndMainHeapv(void);
+    _Z29InitOsCardCallbackAndMainHeapv();
+    _Z9nsmb_mainv();
+}

@@ -1,0 +1,180 @@
+#include <switch.h>
+#include <switch/crypto/sha1.h>
+#include <stdio.h>
+#include <stdint.h>
+#include <malloc.h>
+#include <stdlib.h>
+#include <setjmp.h>
+#include <string.h>
+#include <unistd.h>
+#include <errno.h>
+#include "port.h"
+
+extern const u32 game_image[];
+extern const u8 game_end[];
+extern void enter_game(uintptr_t entry);
+extern void video_command(u32,u32);
+extern u32 *video_frame(void);
+extern void display_open(void),display_frame(const void*,int),display_close(void);
+static PadState pad;
+static jmp_buf quit;
+static unsigned frames;
+static int layout;
+static char error[200];
+static FILE *logfile;
+static struct {uintptr_t address;void*backing;size_t size;} regions[12];
+static int count;
+
+static void trace(const char *msg,u32 value){
+    if(logfile){fprintf(logfile,"%u  %s  %08x\n",frames,msg,value);fflush(logfile);}
+}
+// The Switch runs both halves directly. The ILP32 side needs its own stack
+// and fixed virtual addresses. Map only memory allocated by this process.
+static bool map_region(uintptr_t addr,size_t size,const void *data,size_t len,bool code){
+    Handle proc=envGetOwnProcessHandle();
+    void *p=memalign(4096,size);
+    if(!p||len>size){free(p);return false;}
+    memset(p,0,size);
+    if(len)memcpy(p,data,len);
+    if(code)armDCacheFlush(p,size);
+    Result rc=svcMapProcessCodeMemory(proc,addr,(uintptr_t)p,size);
+    if(R_FAILED(rc)){free(p);trace("map failed",rc);return false;}
+    regions[count++]=(typeof(regions[0])){addr,p,size};
+    rc=svcSetProcessMemoryPermission(proc,addr,size,code?Perm_Rx:Perm_Rw);
+    if(R_FAILED(rc)){trace("permission failed",rc);return false;}
+    if(code)armICacheInvalidate((void*)addr,size);
+    return true;
+}
+static bool load(void){
+    static const u8 expected[]={0xa2,0x27,0x13,0x71,0x1b,0x5c,0xd5,0x8d,0xfb,0xaf,0xc9,0x68,0x8d,0xad,0xea,0x66,0xc5,0x98,0x88,0xce};
+    if(!envGetOwnProcessHandle()||!envIsSyscallHinted(0x77)||!envIsSyscallHinted(0x78)||!envIsSyscallHinted(0x73)){
+        strcpy(error,"Process mapping unavailable. Use full-memory hbmenu.");return false;
+    }
+    strcpy(error,"Memory mapping failed. Launch from full-memory hbmenu.");
+    if(!map_region(0x98000000,0x2000000,NULL,0,false))return false;
+    void *rom=(void*)0x98000000u;
+    FILE *f=fopen("nsmb.nds","rb");
+    if(!f){strcpy(error,"Place nsmb.nds next to NSMBDS_NX.nro.");return false;}
+    bool ok=fread(rom,1,0x2000000,f)==0x2000000 && fgetc(f)==EOF && !ferror(f);
+    fclose(f);
+    u8 hash[20];
+    if(ok)sha1CalculateHash(hash,rom,0x2000000);
+    if(!ok||memcmp(hash,expected,20)){strcpy(error,"Expected the unmodified USA A2DE ROM (32 MiB).");return false;}
+    trace("ROM verified",0);
+    size_t size=(uintptr_t)game_end-(uintptr_t)game_image;
+    size_t text=game_image[1]-0x90000000;
+    if(game_image[3]!=0x4e534d42||text>=size||game_image[2]<0x90000000+size)return false;
+    if(!map_region(0x90000000,text,game_image,text,true)||
+       !map_region(game_image[1],game_image[2]-game_image[1],(const u8*)game_image+text,size-text,false)||
+       !map_region(0x93800000,0x2800000,NULL,0,false)||
+       !map_region(0x82000000,0x800000,NULL,0,false)||
+       !map_region(0x84000000,0x10000,NULL,0,false)||
+       !map_region(0x85000000,0x1000,NULL,0,false)||
+       !map_region(0x86000000,0x900000,NULL,0,false)||
+       !map_region(0x87000000,0x1000,NULL,0,false))return false;
+    error[0]=0;
+    return true;
+}
+
+static bool write_save(const void *p,size_t n){
+    FILE *f=fopen("nsmb.tmp","wb");
+    if(!f)return false;
+    bool ok=fwrite(p,1,n,f)==n;
+    if(fclose(f)!=0||!ok)return false;
+    if(access("nsmb.sav",F_OK)==0){
+        remove("nsmb.bak");
+        if(rename("nsmb.sav","nsmb.bak"))return false;
+    }
+    return rename("nsmb.tmp","nsmb.sav")==0;
+}
+static u32 input(u32 *touch){
+    padUpdate(&pad);
+    u64 b=padGetButtons(&pad);
+    if((b&HidNpadButton_Plus)&&(b&HidNpadButton_Minus))longjmp(quit,1);
+    if(padGetButtonsDown(&pad)&HidNpadButton_StickR)layout=(layout+1)%3;
+    u32 keys=0;
+    static const u64 mask[]={
+        HidNpadButton_A,HidNpadButton_B,HidNpadButton_Minus,HidNpadButton_Plus,
+        HidNpadButton_Right|HidNpadButton_StickLRight,HidNpadButton_Left|HidNpadButton_StickLLeft,
+        HidNpadButton_Up|HidNpadButton_StickLUp,HidNpadButton_Down|HidNpadButton_StickLDown,
+        HidNpadButton_R,HidNpadButton_L,HidNpadButton_X,HidNpadButton_Y};
+    for(int i=0;i<12;i++)if(b&mask[i])keys|=1u<<i;
+    *touch=0;
+    HidTouchScreenState state;
+    if(hidGetTouchScreenStates(&state,1)&&state.count){
+        int x=state.touches[0].x,y=state.touches[0].y;
+        int w=layout==0?320:layout==1?960:480;
+        x-=layout==0?960:layout==1?0:400;
+        y-=layout==0?240:layout==1?0:360;
+        if(x>=0&&x<w&&y>=0&&y<3*w/4)*touch=65536|((x*256/w)<<8)|(y*256/w);
+    }
+    if(b&HidNpadButton_ZR)*touch=65536|(128<<8)|96;
+    return keys;
+}
+static u32 service(u32 event,u32 a,u32 b,u32 c){
+    void *p=(void*)(uintptr_t)a;
+    switch(event){
+    case 0:
+        snprintf(error,sizeof error,"Game stopped at %08x on frame %u.",a,frames);
+        trace("halt",a);longjmp(quit,1);
+    case 1:
+        if(!appletMainLoop())longjmp(quit,1);
+        frames++;
+        if(frames==1||!(frames%600))trace("frame",IO32(0));
+        u32 keys=input(p);
+        display_frame(video_frame(),layout);
+        return keys;
+    case 2:trace(p,b);break;
+    case 3:
+        if(!write_save(p,b)){
+            strcpy(error,"Save failed. Check space on the SD card.");longjmp(quit,1);
+        }
+        trace("saved",b);return 1;
+    case 4:video_command(a,b);break;
+    case 5:for(u32 i=0;i<b/4;i++)gx3d_fifo_write(((u32*)p)[i]);break;
+    case 6:{
+        FILE *f=fopen("nsmb.sav","rb");
+        if(!f&&errno==ENOENT)f=fopen("nsmb.bak","rb");
+        if(!f&&errno==ENOENT)break;
+        bool ok=f&&fread(p,1,b,f)==b&&fgetc(f)==EOF&&!ferror(f);
+        if(f)fclose(f);
+        if(!ok){strcpy(error,"Cannot read save. Expected 8192 bytes.");longjmp(quit,1);}
+        break;
+    }}
+    return 0;
+}
+int main(int argc,char **argv){
+    char path[1024]="sdmc:/switch/NSMBDS_NX";
+    if(argc&&argv[0]&&strrchr(argv[0],'/')&&strlen(argv[0])<sizeof path){
+        strcpy(path,argv[0]);
+        *strrchr(path,'/')=0;
+    }
+    padConfigureInput(1,HidNpadStyleSet_NpadStandard);
+    padInitializeDefault(&pad);
+    hidInitializeTouchScreen();
+    if(chdir(path)!=0)strcpy(error,"Could not open the NRO folder.");
+    else {
+        logfile=fopen("NSMBDS_NX.log","w");
+        if(load()){
+            *(uintptr_t*)(uintptr_t)game_image[1]=(uintptr_t)service;
+            gx3d_init();
+            display_open();
+            if(!setjmp(quit))enter_game(game_image[0]);
+            display_close();
+        }
+    }
+    while(count){
+        --count;
+        if(R_SUCCEEDED(svcUnmapProcessCodeMemory(envGetOwnProcessHandle(),regions[count].address,
+                       (uintptr_t)regions[count].backing,regions[count].size)))free(regions[count].backing);
+    }
+    if(error[0]){
+        trace(error,0);
+        consoleInit(NULL);
+        printf("\n  NSMBDS_NX   /   0.1.0\n\n  %s\n\n  Press + to exit.\n",error);
+        while(appletMainLoop()){padUpdate(&pad);if(padGetButtonsDown(&pad)&HidNpadButton_Plus)break;consoleUpdate(NULL);}
+        consoleExit(NULL);
+    }
+    if(logfile)fclose(logfile);
+    return 0;
+}

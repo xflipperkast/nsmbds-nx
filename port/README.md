@@ -1,3 +1,22 @@
 # Native Switch port
 
-This directory is reserved for the native Switch runtime and deko3d renderer. The Switch build is not implemented yet.
+## Build
+
+Use Linux or WSL with Python 3, Ninja and devkitPro's Switch toolchain including libnx, deko3d, elf2nro and nacptool. The installed devkitA64 GCC must support `-mabi=ilp32`. Put your dump at `decomp/extract/baserom_nsmb_usa.nds` and run from the project root.
+
+```sh
+bash port/build.sh
+```
+
+The output is `build/NSMBDS_NX/`. The script uses `$HOME/build/nsmbds-nx` for intermediate files. Set `NSMB_BUILD_DIR` to choose another dedicated scratch directory.
+
+## Runtime
+
+- `game.py` and `adapt.py` convert the matching sources in a private build tree. They handle CodeWarrior syntax, ARM assembly replacements, C++ member function pointers and hardware access. All overlays link into a single executable. The ROM overlay table supplies metadata only.
+- `game.ld` and `import.S` link a native AArch64 game with 32-bit pointers at 0x90000000. `enter.S` switches to a stack below 4 GiB. The LP64 Switch host maps the game's code and data separately and supplies a callback for I/O.
+- `runtime.c` supplies memory transfers, fixed-point math, synchronous jobs, frame callbacks, backup storage and decompression. The matching file system uses the external ROM as a read-only source. Three in-memory archives come from the compressed ARM9 data at runtime.
+- The architecture and mapping approach follow the user-provided MKDS_RE_NX project. The geometry command processor, software 2D and 3D renderers, texture decoding and related headers under `video/` are adapted from its `port/platform` directory. `video/screen.c` captures the game registers and video memory. `display.c` uploads both screens to deko3d and scales them into the selected layout.
+
+## Local regression test
+
+Run `bash port/test.sh` on x86 Linux with 32-bit GCC and static multilib libraries. The test runs the game code directly, drives input through a new game and captures frames every 60 ticks. Its temporary save stays in memory. It does not exercise the Switch loader, presentation or SD writes.
