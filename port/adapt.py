@@ -73,12 +73,38 @@ void nx_log(const char*,unsigned);
 #endif
 '''
 def adapt(p,s):
+    if str(p)=='src/ov008/world_map.cpp':
+        # OS_SPrintf walks the original ARM stack. Format the only game
+        # call directly so each road uses its own material on AArch64.
+        s=s.replace('OS_SPrintf((char *) nameBuffer, "move%02d", i);',
+                    'const char pathName[] = "move00"; for(int k=0;k<7;k++) nameBuffer[k]=pathName[k]; nameBuffer[4]+=i/10; nameBuffer[5]+=i%10;')
+    if str(p)=='src/ov000/course_scene.cpp':
+        s='extern "C" unsigned nx_course;\n'+s
+        for fn,value in [('TryInitOnCreate',1),('Release',0)]:
+            sig='s32 CourseScene::'+fn+'() {'
+            s=s.replace(sig,sig+'\n    nx_course='+str(value)+';')
+    if p.name=='tile_contact_itcm.cpp':
+        s='extern "C" void nx_lines(const void *, const void *);\n'+s
+        s=s.replace('void TileMapView::StopOrResetDmaChannels() {', '''void TileMapView::StopOrResetDmaChannels() {
+    bool second=gLineScrollBufferIndex==1;
+    nx_lines(gLineScrollBufferIndex && gBg1LineScrollKinds[gCurrentSlot] ?
+             (second ? gSecondBg1LineScrollBuffer : gFirstBg1LineScrollBuffer) : NULL,
+             gLineScrollBufferIndex && gBg3LineScrollKinds[gCurrentSlot] ?
+             (second ? gSecondBg3LineScrollBuffer : gFirstBg3LineScrollBuffer) : NULL);''')
     s=re.sub(r'^((?:s32|BOOL) (?:\w+::ReactToHazard|ReactiveObject::(?:ClearContactHandler|AdvanceOnExecute))\(\) \{)(.*?)(^}|\})',lambda m:m[0] if '\n' in m[2] else m[1]+m[2]+' return 1;}',s,flags=re.M|re.S)
     s=re.sub(r'^((?:s32|BOOL) (?:\w+::ReactToHazard|ReactiveObject::(?:ClearContactHandler|AdvanceOnExecute))\(\) \{\n.*?)(^})',r'\1    return 1;\n}',s,flags=re.M|re.S)
     if p.name=='camera_process.cpp':
         s=s.replace('u16 gArchiveHeap;', 'void *gArchiveHeap;')
     if p.name=='particle_system.c':
         s=s.replace('/ (255 - g)', '/ (g==255 ? 1 : 255-g)')
+    if p.name=='vram_bank_display_setup_4.c':
+        # Both sub OBJ banks occupy the same CPU window. Preserve the active
+        # bank when the pause menu borrows the window for its own sprites.
+        for fn,incoming in [('GX_SetBankForSubOBJ(s32 subObj)','subObj'),
+                            ('GX_ResetBankForSubOBJ(void)','0'),
+                            ('GX_DisableBankForSubOBJ(void)','0')]:
+            s=s.replace(fn+' {',fn+' {\n    extern void nx_sub_obj(unsigned,unsigned);\n'
+                        '    nx_sub_obj(gVramBankMasks.mUnk_14,'+incoming+');')
     if p.name=='draw_opcodes_and_render_init.c':
         # The original linker placed these arrays contiguously in command
         # order. GCC can pad or reorder them, especially across object files.
@@ -101,6 +127,52 @@ def adapt(p,s):
         s=re.sub(r'\*\(Process\w+Fn \*\) g(\w+)Method',r'&Process::\1',s)
     # CodeWarrior materializes these constants, GCC would return dangling references.
     s=re.sub(r'const (\w+Fn)\s*&\s*(?=[\w:]+\()', r'\1 ',s)
+    if p.name=='sound_archive_item_loading.c':
+        # The native mixer uses bit 31 of the sequence offset to identify
+        # standalone music sequences, including when an effect has offset 0.
+        s=s.replace('s)->mUnk_18, 0, r);','s)->mUnk_18, 0x80000000u, r);')
+    if p.name=='node_marker.cpp':
+        # BG0 masks the secret branches. BG1 also draws the entire regular
+        # route in blue, even when its exits are still closed.
+        s=s.replace('void NodeTileWriter::InitTiles()', r'''
+static void nx_route_colors(u32 paths) {
+    const NodePositionTable &table = gNodePositionTables[RemapWorldIndex(gSaveCache.mWorldIndex)];
+    if (!table.mPositions || !gCurrentNodes) return;
+    u16 *layers[] = {SUB_BG0_SCR_U16(), SUB_BG1_SCR_U16()};
+    volatile u16 *pal = SUB_BG_PLTT_VU16;
+    // Spare palette in the course-select resource. Leave other art intact.
+    for (int i=0; i<16; ++i) pal[192+i] = pal[i];
+    pal[192+10] = 0x4a52;
+    pal[192+2] = 0x6318;
+    for (int layer=0; layer<2; ++layer) {
+    u16 *map=layers[layer];
+    for (int i=0; i<2048; ++i)
+        if ((map[i] >> 12) == 0) map[i] |= 0xc000;
+    int count = table.mPositionCount;
+    if (count > gCurrentNodeCount) count = gCurrentNodeCount;
+    for (int i=0; i<count; ++i) {
+        const WorldMapNodeExit *exit = gCurrentNodes[i].mRecords;
+        if (!exit) continue;
+        for (int j=0; j<4 && exit[j].mDestinationNodeIndex!=WORLD_MAP_NODE_EXIT_LIST_END; ++j) {
+            unsigned path = exit[j].mPathIndex;
+            int dest = exit[j].mDestinationNodeIndex;
+            if (dest>=count || path>=32 || !(paths & (1u<<path))) continue;
+            NodePosition a=table.mPositions[i], b=table.mPositions[dest];
+            // Marker origins precede their centres by 9 pixels, plus BG scroll.
+            if (a.mX>b.mX) { int x=a.mX; a.mX=b.mX; b.mX=x; }
+            if (a.mY>b.mY) { int y=a.mY; a.mY=b.mY; b.mY=y; }
+            for (int y=(a.mY+10)/8; y<=(b.mY+16)/8 && y<16; ++y)
+                for (int x=(a.mX+6)/8; x<=(b.mX+12)/8 && x<64; ++x) {
+                    if (x<0 || y<0) continue;
+                    u16 &tile=map[(x/32)*1024+y*32+x%32];
+                    if ((tile>>12)==12) tile &= 0xfff;
+                }
+        }
+    }
+    }
+}
+void NodeTileWriter::InitTiles()''')
+        s=s.replace('WriteSubBg0ScrTileIndicesForNewBits(flaggedMask);', 'WriteSubBg0ScrTileIndicesForNewBits(flaggedMask); nx_route_colors(flaggedMask);')
     if p.name=='kuribo.cpp':
         s=s.replace('{0x4000, 0, 0}};', '{0x4000}};')
     if p.name=='course_intro_screen.cpp':

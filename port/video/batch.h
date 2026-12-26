@@ -1,0 +1,21 @@
+#pragma once
+#include "gx.h"
+
+enum { PIXELS=256*192, MAX_TEXELS=2048*1024 };
+typedef struct {
+    float x,y,z,w, s,t;
+    uint32_t color,attr,format,offset,bright,kind;
+} GpuVertex;
+_Static_assert(sizeof(GpuVertex)==48,"shader stride");
+
+typedef struct {
+    GpuVertex vertices[GX_MAX_POLYGONS*6+12];
+    uint32_t pixels[MAX_TEXELS];
+    unsigned count,opaque,used,width;
+    bool top;
+} GpuBatch;
+extern GpuBatch batch;
+extern bool gpu_enabled, gpu_frame;
+extern bool wide_course;
+void video_lines(unsigned course,const uint32_t *scroll);
+bool batch_prepare(const Gx3dFrame *g, bool top, uint16_t brightness);

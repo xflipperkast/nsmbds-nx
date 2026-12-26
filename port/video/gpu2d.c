@@ -3,6 +3,7 @@
 // 256x192 resolution.
 #include "port.h"
 #include "gpu2d.h"
+#include "batch.h"
 
 #include <string.h>
 #include <stdlib.h>
@@ -117,6 +118,7 @@ const uint8_t *vram_ptr(const VramMap *m, const uint8_t *vram, int region, uint3
     return vram + m->page[region][page] + (offset % PAGE);
 }
 
+#ifndef __SWITCH__
 static inline uint8_t rd8(const VramMap *m, const uint8_t *vram, int region, uint32_t offset) {
     const uint8_t *p = vram_ptr(m, vram, region, offset);
     return p ? *p : 0;
@@ -177,7 +179,7 @@ typedef struct Line { // indexed by DS x + margin
 
 // Columns a background layer covers: the whole width for the extended layer, the DS screen otherwise.
 static inline void bg_span(const Engine *e, int bg, int *x0, int *x1) {
-    bool ext = bg == e->ext_bg;
+    bool ext = bg == e->ext_bg || (e->is_a && wide_course && e->margin);
     *x0 = ext ? -e->margin : 0;
     *x1 = ext ? 256 + e->margin : 256;
 }
@@ -190,6 +192,7 @@ static uint16_t ext_palette_color(const Engine *e, int region, uint32_t slot_off
 static void draw_text_bg(const Engine *e, int bg, int y, uint16_t *out) {
     uint16_t cnt = io16(e, 0x08 + bg * 2);
     uint32_t hofs = io16(e, 0x10 + bg * 4) & 0x1ff, vofs = io16(e, 0x12 + bg * 4) & 0x1ff;
+    if(e->is_a && bg==1 && e->f->scroll1)hofs=e->f->line1[y]&511;
     uint32_t size = cnt >> 14;
     uint32_t w = size & 1 ? 512 : 256, h = size & 2 ? 512 : 256;
     uint32_t screen_base = ((cnt >> 8) & 31) * 0x800, char_base = ((cnt >> 2) & 15) * 0x4000;
@@ -272,6 +275,7 @@ static void draw_affine_bg(const Engine *e, int bg, int y, uint16_t *out, int ki
     int32_t pc = (int16_t) io16(e, base + 4), pd = (int16_t) io16(e, base + 6);
     int32_t rx = ((int32_t) (io32(e, base + 8) << 4)) >> 4, ry = ((int32_t) (io32(e, base + 12) << 4)) >> 4;
     rx += pb * y;
+    if(e->is_a && bg==3 && e->f->scroll3)rx=e->f->line3[y];
     ry += pd * y;
     bool wrap = cnt & 0x2000;
     uint32_t size = cnt >> 14;
@@ -881,7 +885,7 @@ static int bottom_layer(const Engine *e) {
 }
 
 static void render_engine(const FrameSnapshot *f, const VramMap *map, bool is_a, const uint32_t *layer3d,
-                          uint32_t *out, uint32_t *below, int margin, uint8_t keep) {
+                          uint32_t *out, uint32_t *below, int margin, uint8_t keep, int first, int end) {
     Engine e;
     e.keep = keep;
     e.f = f;
@@ -898,7 +902,7 @@ static void render_engine(const FrameSnapshot *f, const VramMap *map, bool is_a,
     e.margin = margin;
     e.hud_shift = margin > 0 && is_a && f->scene == 2 && (e.dispcnt & 8);
     if (e.hud_shift) plan_hud_shift(&e);
-    e.ext_bg = margin > 0 ? bottom_layer(&e) : -1;
+    e.ext_bg = margin > 0 && !wide_course ? bottom_layer(&e) : -1;
     if (e.ext_bg >= 0 && e.ext_bg < 4 && !(keep & (1u << e.ext_bg))) e.ext_bg = -1;
     if (e.ext_bg == 4) e.ext_bg = -1;
     e.side[0] = e.side[1] = NULL;
@@ -968,7 +972,7 @@ static void render_engine(const FrameSnapshot *f, const VramMap *map, bool is_a,
     bool capture = is_a && (f->io[0x67] & 0x80) && layer3d != GPU2D_SPLIT;
 
     static uint32_t engine_a_out[256 * 192];
-    for (int y = 0; y < 192; y++) {
+    for (int y = first; y < end; y++) {
         uint32_t *line = out + y * width;
         if (forced_blank || display == 0) {
             // White; nothing in a part of the picture (one screen).
@@ -1018,9 +1022,25 @@ void gpu2d_render(const FrameSnapshot *f, const uint32_t *layer3d, uint32_t *top
     bool a_on_top = powcnt & 0x8000;
     uint32_t *engine_a = a_on_top ? top : bottom, *engine_b = a_on_top ? bottom : top;
     int margin_b = a_on_top ? 0 : top_margin;
-    bool parallel = false;
-    if (engine_a) render_engine(f, &map, true, layer3d, engine_a, NULL, a_on_top ? top_margin : 0, GPU2D_KEEP_ALL);
-    if (engine_b && !parallel) render_engine(f, &map, false, NULL, engine_b, NULL, margin_b, GPU2D_KEEP_ALL);
+    if (engine_a) render_engine(f, &map, true, layer3d, engine_a, NULL, a_on_top ? top_margin : 0, GPU2D_KEEP_ALL, 0, 192);
+    if (engine_b) render_engine(f, &map, false, NULL, engine_b, NULL, margin_b, GPU2D_KEEP_ALL, 0, 192);
+}
+
+void gpu2d_render_rows(const FrameSnapshot *f, const uint32_t *layer3d, uint32_t *top, uint32_t *bottom,
+                       int first, int end) {
+    VramMap map;
+    vram_map_build(&map, f->vramcnt);
+    bool a_on_top = gpu2d_engine_a_on_top(f);
+    render_engine(f, &map, true, layer3d, a_on_top ? top : bottom, NULL, 0, GPU2D_KEEP_ALL, first, end);
+    render_engine(f, &map, false, NULL, a_on_top ? bottom : top, NULL, 0, GPU2D_KEEP_ALL, first, end);
+}
+
+void gpu2d_split_rows(const FrameSnapshot *f,uint32_t *pixels,int first,int end){
+    VramMap map;
+    vram_map_build(&map,f->vramcnt);
+    int w=batch.width;
+    render_engine(f,&map,true,GPU2D_SPLIT,pixels+w*192,pixels,(w-256)/2,GPU2D_KEEP_ALL,first,end);
+    render_engine(f,&map,false,NULL,pixels+2*w*192,NULL,0,GPU2D_KEEP_ALL,first,end);
 }
 
 void gpu2d_render_split(const FrameSnapshot *f, uint32_t *engine_a_above, uint32_t *engine_a_below,
@@ -1029,16 +1049,16 @@ void gpu2d_render_split(const FrameSnapshot *f, uint32_t *engine_a_above, uint32
     vram_map_build(&map, f->vramcnt);
     bool parallel = false;
     if (engine_a_above) {
-        render_engine(f, &map, true, GPU2D_SPLIT, engine_a_above, engine_a_below, margin_a, GPU2D_KEEP_ALL);
+        render_engine(f, &map, true, GPU2D_SPLIT, engine_a_above, engine_a_below, margin_a, GPU2D_KEEP_ALL, 0, 192);
     }
-    if (engine_b && !parallel) render_engine(f, &map, false, NULL, engine_b, NULL, margin_b, keep_b);
+    if (engine_b && !parallel) render_engine(f, &map, false, NULL, engine_b, NULL, margin_b, keep_b, 0, 192);
 }
 
 void gpu2d_render_part(const FrameSnapshot *f, bool engine_a, unsigned keep, uint32_t *out, uint32_t *below,
                        int margin) {
     VramMap map;
     vram_map_build(&map, f->vramcnt);
-    render_engine(f, &map, engine_a, below ? GPU2D_SPLIT : NULL, out, below, margin, (uint8_t) keep);
+    render_engine(f, &map, engine_a, below ? GPU2D_SPLIT : NULL, out, below, margin, (uint8_t) keep, 0, 192);
 }
 
 uint64_t gpu2d_bg_vram_hash(const FrameSnapshot *f, bool engine_a) {
@@ -1088,6 +1108,7 @@ unsigned gpu2d_layers_on(const FrameSnapshot *f, bool engine_a) {
     return (dispcnt >> 8) & 0x1f;
 }
 
+#endif
 // ------------------------------------------------------------------------------------------------ capture
 static inline uint16_t to555(uint32_t c) {
     return (uint16_t) (((c >> 3) & 31) | ((c >> 11) & 31) << 5 | ((c >> 19) & 31) << 10);

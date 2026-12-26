@@ -1,0 +1,44 @@
+#include "settings.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+// Run in a private scratch directory so the test cannot overwrite real preferences.
+int main(void){
+ static uint32_t panel[PANEL_W*PANEL_H];
+ menu=true;
+ for(int i=0;i<4;i++){
+    int first=selection;
+    settings_move(1);settings_move(-1);
+    assert(selection==first);
+    settings_draw(panel);
+    settings_page(1);
+ }
+ assert(page==0 && selection==SCALE);
+ course_active=true;
+ option[WIDE]=1;
+ assert(screen_bounds(0).w==1280 && screen_bounds(1).w==0);
+ course_active=false;
+ for(selection=0;selection<OPTION_COUNT;selection++){
+    int v=option[selection];
+    for(int j=0;j<22;j++){
+       settings_draw(panel);
+       settings_change(1);
+    }
+    option[selection]=v;
+ }
+ for(int i=0;i<5;i++)for(int s=0;s<2;s++)for(int g=0;g<5;g++){
+    option[LAYOUT]=i;option[SWAP]=s;option[GAP]=g;
+    Screen a=screen_bounds(0),b=screen_bounds(1);
+    assert(b.w*3==b.h*4 && a.w*3==a.h*4);
+    assert(b.x+b.w<=1280 && b.y+b.h<=720);
+    assert(b.x>=0 && b.y>=0);
+    if(b.w)assert(b.w/2*256/b.w==128 && b.h/2*192/b.h==96);
+    assert(!a.w||!b.w||a.x>=b.x+b.w||b.x>=a.x+a.w||a.y>=b.y+b.h||b.y>=a.y+a.h);
+ }
+ option[SCALE]=8;
+ int saved[OPTION_COUNT];memcpy(saved,option,sizeof saved);
+ assert(settings_save());memset(option,0,sizeof saved);
+ settings_load();assert(!memcmp(saved,option,sizeof saved));
+ menu=false;fps=60;settings_draw(panel);
+ puts("settings tests passed");
+}

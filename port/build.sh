@@ -18,6 +18,11 @@ aarch64-none-elf-gcc -mabi=ilp32 -ffixed-x18 -Os -ffreestanding -fno-pic -fno-pi
 aarch64-none-elf-ld -m aarch64elf32 -T ../port/game.ld --gc-sections runtime.o import.o pointers.o @game.rsp -o game.elf
 aarch64-none-elf-objcopy -O binary game.elf game.bin
 cd ..
+uam -s frag -o hud.dksh port/hud.frag
+uam -s comp -o layers.dksh port/layers.comp
+uam -s vert -o scene.vert.dksh port/scene.vert
+uam -s frag -o scene.frag.dksh port/scene.frag
+uam -s frag -o modulate.frag.dksh port/modulate.frag
 cat > image.S <<'ASM'
 .section .rodata
 .balign 64
@@ -25,12 +30,30 @@ cat > image.S <<'ASM'
 game_image:
 .incbin "nx/game.bin"
 game_end:
+.balign 256
+.global scene_vert,scene_frag,scene_modulate,scene_layers,scene_hud,scene_end
+scene_vert:
+.incbin "scene.vert.dksh"
+.balign 256
+scene_frag:
+.incbin "scene.frag.dksh"
+.balign 256
+scene_modulate:
+.incbin "modulate.frag.dksh"
+.balign 256
+scene_layers:
+.incbin "layers.dksh"
+.balign 256
+scene_hud:
+.incbin "hud.dksh"
+scene_end:
 ASM
 nx="$DEVKITPRO/libnx"
 aarch64-none-elf-gcc -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE -O3 -ffunction-sections -fdata-sections \
     -fno-strict-aliasing -D__SWITCH__ -Iport/video -I"$nx/include" -L"$nx/lib" -specs="$nx/switch.specs" \
-    port/switch.c port/display.c port/sound.c port/enter.S port/video/*.c image.S -ldeko3d -lstdc++ -lm -lnx -o NSMBDS_NX.elf
-nacptool --create NSMBDS_NX xFlippy 0.1.2 NSMBDS_NX.nacp
+    -I"$DEVKITPRO/portlibs/switch/include/freetype2" -L"$DEVKITPRO/portlibs/switch/lib" \
+    port/switch.c port/display.c port/layers.c port/settings.c port/sound.c port/enter.S port/video/*.c image.S -ldeko3d -Wl,--start-group -lfreetype -lpng -lz -lbz2 -lharfbuzz -Wl,--end-group -lstdc++ -lm -lnx -o NSMBDS_NX.elf
+nacptool --create NSMBDS_NX xFlippy 0.1.6 NSMBDS_NX.nacp
 elf2nro NSMBDS_NX.elf NSMBDS_NX.nro --icon="$nx/default_icon.jpg" --nacp=NSMBDS_NX.nacp
 cp NSMBDS_NX.nro "$repo/build/NSMBDS_NX/"
 if ! cmp -s "$rom" "$repo/build/NSMBDS_NX/nsmb.nds"; then

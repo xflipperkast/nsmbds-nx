@@ -74,7 +74,7 @@ enum { ENV_ATTACK, ENV_DECAY, ENV_SUSTAIN, ENV_RELEASE };
 
 typedef struct Channel {
     int type;
-    bool active, sequenced;
+    bool active, sequenced, music;
     // sample source
     const uint8_t *data;
     int format; // 0 PCM8, 1 PCM16, 2 ADPCM
@@ -93,6 +93,7 @@ typedef struct Channel {
     int key, base_key, velocity;
     int pitch_offset; // 1/64 semitone
     int sweep_pitch, sweep_length, sweep_counter;
+    bool sweep_by_time;
     int env_state, env_level;
     int attack, decay, sustain, release;
     int length; // remaining ticks of the note, -1 = until released
@@ -131,7 +132,7 @@ typedef struct Track {
 } Track;
 
 typedef struct Player {
-    bool active, prepared, paused;
+    bool active, prepared, paused, music;
     int prio, volume, ext_fader;
     int8_t tracks[16];
     uint16_t tempo, tempo_ratio, tempo_counter;
@@ -142,6 +143,11 @@ typedef struct Player {
 static Channel s_ch[CHANNELS];
 static Track s_tracks[TRACKS];
 static Player s_players[PLAYERS];
+static float mix_gain[2]={1,1};
+void sound_volume(int master,int music,int effects){
+    mix_gain[0]=master*effects/10000.f;
+    mix_gain[1]=master*music/10000.f;
+}
 static uint32_t s_locked_channels;
 
 // ------------------------------------------------------------------------------------------------ data access
@@ -402,10 +408,22 @@ static Channel *alloc_channel(int type, uint16_t mask, int prio) {
     return NULL;
 }
 
+static void set_sweep(Channel *c, const Track *t, int key, int duration) {
+    c->sweep_pitch = t->sweep_pitch;
+    if (t->porta) c->sweep_pitch += (t->porta_key-key)*64;
+    c->sweep_counter = 0;
+    c->sweep_by_time = t->porta && t->porta_time > 0;
+    c->sweep_length = c->sweep_by_time
+        ? (int)(((int64_t)t->porta_time*t->porta_time*abs(c->sweep_pitch)) >> 11)
+        : duration;
+}
+
 static void note_on(Track *t, int key, int velocity, int length) {
     Player *pl = &s_players[t->player];
     Inst inst;
     // Tie mode: notes are joined, a note does not end with its length (the next one takes its channel over).
+    // A tie sustains the sample but its pitch slide still has a duration.
+    int duration = length;
     if (t->tie) length = -1;
     if (!bank_instrument(pl->bank, t->program, key, &inst)) return;
     const uint8_t *p = inst.param;
@@ -417,7 +435,8 @@ static void note_on(Track *t, int key, int velocity, int length) {
     // Tie mode: reuse the track's sounding channel.
     if (t->tie) {
         for (int i = 0; i < CHANNELS; i++) {
-            if (s_ch[i].active && s_ch[i].sequenced && s_ch[i].track == track_index(t)) {
+            if (s_ch[i].active && s_ch[i].sequenced && s_ch[i].env_state != ENV_RELEASE &&
+                s_ch[i].track == track_index(t)) {
                 c = &s_ch[i];
                 break;
             }
@@ -426,6 +445,7 @@ static void note_on(Track *t, int key, int velocity, int length) {
             c->key = key;
             c->velocity = velocity;
             c->length = length;
+            set_sweep(c,t,key,duration);
             return;
         }
     }
@@ -455,6 +475,7 @@ static void note_on(Track *t, int key, int velocity, int length) {
     c->active = true;
     c->sequenced = true;
     c->track = track_index(t);
+    c->music = s_players[t->player].music;
     c->key = key;
     c->base_key = p[4];
     c->velocity = velocity;
@@ -470,18 +491,7 @@ static void note_on(Track *t, int key, int velocity, int length) {
     c->lfo = t->lfo;
     c->lfo.delay_counter = 0;
     c->lfo.counter = 0;
-    if (t->porta) {
-        int from = t->porta_key;
-        c->sweep_pitch = (from - key) * 64 + t->sweep_pitch;
-        int time = t->porta_time;
-        c->sweep_length = time ? (time * time * abs(c->sweep_pitch)) >> 11 : length;
-        c->sweep_counter = 0;
-    } else {
-        c->sweep_pitch = t->sweep_pitch;
-        c->sweep_length = length;
-        c->sweep_counter = 0;
-    }
-    t->porta_key = key;
+    set_sweep(c,t,key,duration);
 }
 
 static uint32_t read_varlen(const uint8_t **p) {
@@ -700,6 +710,21 @@ static bool track_step(Track *t) {
 
 static void player_tick(int p) {
     Player *pl = &s_players[p];
+    // Advance existing voices before starting this tick's notes.
+    for (int i = 0; i < CHANNELS; i++) {
+        Channel *c = &s_ch[i];
+        if (c->active && c->sequenced && c->track >= 0 && s_tracks[c->track].player == p &&
+            !c->sweep_by_time && c->sweep_counter < c->sweep_length) {
+            c->sweep_counter++;
+        }
+        if (c->active && c->sequenced && c->track >= 0 && s_tracks[c->track].player == p && c->length > 0) {
+            if (--c->length == 0) {
+                c->env_state = ENV_RELEASE;
+                c->priority = 1; // a released note is the first to give its channel away
+                c->length = -1;
+            }
+        }
+    }
     bool any = false;
     for (int i = 0; i < 16; i++) {
         int ti = pl->tracks[i];
@@ -712,21 +737,6 @@ static void player_tick(int p) {
             continue;
         }
         any = true;
-    }
-    // Note lengths count down in ticks, and so do the sweeps (portamento) of sequenced notes.
-    for (int i = 0; i < CHANNELS; i++) {
-        Channel *c = &s_ch[i];
-        if (c->active && c->sequenced && c->track >= 0 && s_tracks[c->track].player == p &&
-            c->sweep_counter < c->sweep_length) {
-            c->sweep_counter++;
-        }
-        if (c->active && c->sequenced && c->track >= 0 && s_tracks[c->track].player == p && c->length > 0) {
-            if (--c->length == 0) {
-                c->env_state = ENV_RELEASE;
-                c->priority = 1; // a released note is the first to give its channel away
-                c->length = -1;
-            }
-        }
     }
     pl->ticks++;
     if (s_shared) s_shared->mPlayer[p].mTickCounter = pl->ticks;
@@ -792,7 +802,7 @@ static void update_channel_params(Channel *c) {
     // Sweep / portamento.
     if (c->sweep_pitch && c->sweep_length > 0 && c->sweep_counter < c->sweep_length) {
         pitch += (int) ((int64_t) c->sweep_pitch * (c->sweep_length - c->sweep_counter) / c->sweep_length);
-        if (!c->sequenced) c->sweep_counter++; // the others sweep per driver frame
+        if (c->sweep_by_time) c->sweep_counter++;
     }
     // LFO: the parameters follow the track, the counters are the channel's.
     Lfo *l = &c->lfo;
@@ -824,7 +834,7 @@ static void update_channel_params(Channel *c) {
     if (db < -723) db = -723;
     if (db > 0) db = 0;
     c->last_db = db;
-    float gain = powf(10.0f, db / 200.0f) * (s_master_volume / 127.0f);
+    float gain = powf(10.0f, db / 200.0f) * (s_master_volume / 127.0f) * mix_gain[c->sequenced && c->music];
     if (pan < -64) pan = -64;
     if (pan > 63) pan = 63;
     // The mixer pans linearly: left (128 - pan) / 128, right pan / 128, pan 0..127.
@@ -840,6 +850,10 @@ static void update_channel_params(Channel *c) {
     c->gain_r = gain * p / 128.0f;
     double rate = rate_for(c->base_timer, pitch);
     c->step = rate / s_output_rate;
+}
+
+static bool channel_paused(const Channel *c) {
+    return c->sequenced && c->track >= 0 && s_players[s_tracks[c->track].player].paused;
 }
 
 static void driver_frame(void) {
@@ -859,7 +873,7 @@ static void driver_frame(void) {
     }
     uint16_t chstat = 0;
     for (int i = 0; i < CHANNELS; i++) {
-        if (s_ch[i].active) {
+        if (s_ch[i].active && !channel_paused(&s_ch[i])) {
             update_channel_params(&s_ch[i]);
         }
         if (s_ch[i].active) chstat |= (uint16_t) (1u << i);
@@ -882,7 +896,7 @@ void sound_mix(int16_t *out, int frames, int rate) {
         float l = 0, r = 0;
         for (int i = 0; i < CHANNELS; i++) {
             Channel *c = &s_ch[i];
-            if (!c->active) continue;
+            if (!c->active || channel_paused(c)) continue;
             int s;
             if (!channel_sample(c, &s)) {
                 channel_stop(c);
@@ -974,7 +988,8 @@ static void run_command(const SNDCommand *cmd) {
         int ti = alloc_track();
         if (ti < 0) break;
         const uint8_t *base = (const uint8_t *) (uintptr_t) a[1];
-        track_init(&s_tracks[ti], p, base, base + a[2]);
+        pl->music = (a[2] >> 31) != 0;
+        track_init(&s_tracks[ti], p, base, base + (a[2] & 0x7fffffffu));
         pl->tracks[0] = (int8_t) ti;
         if (s_shared) {
             for (int i = 0; i < 16; i++) s_shared->mPlayer[p].mVariable[i] = -1;

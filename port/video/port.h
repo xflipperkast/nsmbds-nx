@@ -12,3 +12,5 @@ void gx3d_init(void);
 void gx3d_vblank(void);
 void gx3d_port_write(uint32_t addr, uint32_t value);
 void gx3d_fifo_write(uint32_t value);
+int video_open(void);
+void video_close(void);

@@ -1,0 +1,187 @@
+#version 460
+// Rasterize DS tiles and OAM at their original pixel density. The geometry
+// pass inserts polygons between the resulting back and front images.
+layout(local_size_x=16,local_size_y=8) in;
+layout(std430,binding=0) readonly buffer InputData { uint mem[]; };
+layout(std430,binding=1) writeonly buffer Images { uint pixels[]; };
+int engine,io,region,pal,x,y,dc,width;
+int word(int a){return int(mem[a>>2]);}
+int halfword(int a){return (word(a)>>((a&2)*8))&65535;}
+int signed16(int a){return (halfword(a)<<16)>>16;}
+int reg(int a){return halfword(io+a);}
+int address(int r,int a){
+    if(uint(a)>=0xc0000u)return 0x25fc;
+    int base=word(0x2700+4*(r*48+(a>>14)));
+    return base<0?0x25fc:base+(a&16383);
+}
+int byteAt(int r,int a){int p=address(r,a);return (word(p)>>((p&3)*8))&255;}
+int v16(int r,int a){return halfword(address(r,a));}
+int rgb(int c){
+    int q=(c&31)|((c&992)<<3)|((c&31744)<<6);
+    return (q<<3)|((q>>2)&0x070707);
+}
+int bg(int n){
+    int mode=dc&7,c=reg(8+n*2),size=c>>14;
+    int map=((c>>8)&31)*2048,chars=((c>>2)&15)*16384;
+    if(engine==0){map+=((dc>>27)&7)*65536;chars+=((dc>>24)&7)*65536;}
+    int sx,sy,entry,slot=n;
+    bool eight=true;
+    if(n<2 || mode==0 || (n==2 && (mode==1 || mode==3))){
+        int w=256<< (size&1),h=256<<(size>>1);
+        int scroll=reg(16+4*n);
+        if(engine==0 && n==1 && word(0x2604)!=0)scroll=halfword(0x2100+2*y);
+        sx=(x+scroll)&(w-1);sy=(y+reg(18+n*4))&(h-1);
+        entry=v16(region,map+((sy>>8)*w*8)+(sx>>8)*2048+((sy&255)>>3)*64+((sx&255)>>3)*2);
+        eight=(c&128)!=0;
+        if(n<2 && (c&8192)!=0)slot+=2;
+    }else{
+        int a=io+32+(n-2)*16;
+        int rx=(word(a+8)<<4)>>4,ry=(word(a+12)<<4)>>4;
+        rx+=signed16(a+2)*y;
+        if(n==3 && engine==0 && word(0x2608)!=0)rx=word(0x2300+4*y);
+        sx=(rx+signed16(a)*x)>>8;sy=(ry+signed16(a+4)*x+signed16(a+6)*y)>>8;
+        bool basic=mode==1||mode==2,bitmap=!basic && (c&128)!=0;
+        int w=bitmap?(size==0?128:size==1?256:512):128<<size;
+        int h=bitmap?(size==0?128:size==3?512:256):w;
+        if((c&8192)==0 && (uint(sx)>=uint(w)||uint(sy)>=uint(h)))return -1;
+        sx&=w-1;sy&=h-1;
+        if(bitmap){
+            int base=((c>>8)&31)*16384,index=sy*w+sx;
+            if((c&4)!=0){int t=v16(region,base+index*2);return t>=32768?rgb(t):-1;}
+            int t=byteAt(region,base+index);return t==0?-1:rgb(halfword(pal+t*2));
+        }
+        int cell=(sy>>3)*(w>>3)+(sx>>3);
+        if(basic){
+            int tile=byteAt(region,map+cell);
+            int t=byteAt(region,chars+tile*64+(sy&7)*8+(sx&7));
+            return t==0?-1:rgb(halfword(pal+t*2));
+        }
+        entry=v16(region,map+cell*2);
+    }
+    int tx=(sx&7)^((entry&1024)!=0?7:0),ty=(sy&7)^((entry&2048)!=0?7:0);
+    int index=(entry&1023)*64+ty*8+tx;
+    int t=byteAt(region,chars+(eight?index:index>>1));
+    if(!eight)t=(t>>((tx&1)*4))&15;
+    if(t==0)return -1;
+    if(eight && (dc&0x40000000)!=0)return rgb(v16(7+region,slot*8192+(entry>>12)*512+t*2));
+    return rgb(halfword(pal+(eight?0:(entry>>12)*32)+t*2));
+}
+int obj(int i,out int priority,out int alpha,out bool window){
+    int a=0x1900+engine*1024+i*8;
+    int a0=halfword(a),a1=halfword(a+2),a2=halfword(a+4),info=word(0x5100+engine*512+i*4);
+    int w=info&255,h=(info>>8)&255;
+    int ox=info>>16,dy=(y-a0)&255,dx=x-ox;
+    bool affine=(a0&256)!=0;
+    int scale=(a0&768)==768?2:1;
+    if(uint(dx)>=uint(w*scale)||dy>=h*scale)return -1;
+    int tx=dx,ty=dy;
+    if(affine){
+        int p=0x1900+engine*1024+((a1>>9)&31)*32+6;
+        dx-=w*scale/2;dy-=h*scale/2;
+        tx=((signed16(p)*dx+signed16(p+8)*dy)>>8)+w/2;
+        ty=((signed16(p+16)*dx+signed16(p+24)*dy)>>8)+h/2;
+        if(uint(tx)>=uint(w)||uint(ty)>=uint(h))return -1;
+    }else{
+        if((a1&4096)!=0)tx=w-1-tx;
+        if((a1&8192)!=0)ty=h-1-ty;
+    }
+    int mode=(a0>>10)&3,tile=a2&1023;
+    priority=(a2>>10)&3;window=mode==2;alpha=mode==1?16:-1;
+    if(mode==3){
+        int shift=(dc&32)!=0?5:4,stride=8<<shift;
+        int pos=(dc&64)!=0?tile*(128<<((dc>>22)&1))+(ty*w+tx)*2:
+            (((tile>>shift)*8+ty)*stride+(tile&((1<<shift)-1))*8+tx)*2;
+        int t=v16(region+1,pos);alpha=a2>>12;
+        return t>=32768?rgb(t):-1;
+    }
+    bool one=(dc&16)!=0,eight=(a0&8192)!=0;
+    int base=tile*(one?32<<((dc>>20)&3):32);
+    int index=(ty>>3)*(one?w*8:(eight?1024:2048))+(tx>>3)*64+(ty&7)*8+(tx&7);
+    int t=byteAt(region+1,base+(eight?index:index>>1));
+    if(!eight)t=(t>>((tx&1)*4))&15;
+    if(t==0)return -1;
+    if(eight && dc<0)return rgb(v16(8+region,(a2>>12)*512+t*2));
+    return rgb(halfword(pal+512+(eight?0:(a2>>12)*32)+t*2));
+}
+bool inside(int v,int bounds){
+    int lo=bounds>>8,hi=bounds&255;
+    return lo<=hi?v>=lo&&v<hi:v>=lo||v<hi;
+}
+ivec3 unpackRGB(int v){return ivec3(v,v>>8,v>>16)&255;}
+int packRGB(ivec3 v){return v.r|(v.g<<8)|(v.b<<16);}
+int mix16(int a,int b,int wa,int wb){
+    return packRGB(min(ivec3(255),(unpackRGB(a)*wa+unpackRGB(b)*wb)>>4));
+}
+int fade(int a,int mode,int k){return mix16(a,mode==2?0xffffff:0,16-k,k);}
+void main(){
+    engine=int(gl_GlobalInvocationID.z);io=engine*4096;region=engine*2;
+    int mainWidth=word(0x2600);
+    width=engine==0?mainWidth:256;
+    int u=int(gl_GlobalInvocationID.x);
+    if(u>=width)return;
+    x=u-(width-256)/2;y=int(gl_GlobalInvocationID.y);
+    int offset=y*width+u+(engine==0?0:mainWidth*384);
+    dc=word(io);pal=0x1100+engine*1024;
+    int display=(dc>>16)&3;
+    int lower=rgb(halfword(pal)),upper=0;
+    bool poly=engine==0 && word(0x260c)!=0;
+    if(display!=1 || (dc&128)!=0){
+        lower=display==2 && (dc&128)==0?rgb(v16(4,((dc>>18)&3)*131072+2*(y*256+x))):0xffffff;
+    }else{
+        int sprite=-1,best=4,alpha=-1;
+        bool objectWindow=false;
+        if((dc&4096)!=0){
+            int bin=0x3000+((engine*12+y/16)*22+u/16)*16;
+            for(int j=0;j<4;j++){
+                uint mask=mem[(bin>>2)+j];
+                while(mask!=0u){
+                    int id=findLSB(mask)+32*j;
+                    mask&=mask-1u;
+                    int pr,al;bool win;
+                    int t=obj(id,pr,al,win);
+                    if(t<0)continue;
+                    if(win)objectWindow=true;
+                    else if(pr<best){best=pr;sprite=t;alpha=al;}
+                }
+            }
+        }
+        int mask=63;
+        if((dc&57344)!=0){
+            mask=reg(74)>>((objectWindow&&(dc&32768)!=0)?8:0);
+            for(int j=1;j>=0;j--)if((dc&(8192<<j))!=0 && inside(clamp(x,0,254),reg(64+j*2)) && inside(y,reg(68+j*2)))mask=reg(72)>>(j*8);
+        }
+        // Sort by priority, breaking ties in OAM then BG index order.
+        ivec3 key=ivec3(40),col=ivec3(lower),id=ivec3(5);
+        if(sprite>=0 && (mask&16)!=0){key.x=best*8;col.x=sprite;id.x=4;}
+        for(int i=0;i<4;i++){
+            if((dc&(256<<i))==0 || (mask&(1<<i))==0)continue;
+            int k=(reg(8+i*2)&3)*8+1+i;
+            if(k>=key.z)continue;
+            int t=i==0 && poly?0:bg(i);
+            if(t<0)continue;
+            if(k<key.x){key=ivec3(k,key.xy);col=ivec3(t,col.xy);id=ivec3(i,id.xy);}
+            else if(k<key.y){key.yz=ivec2(k,key.y);col.yz=ivec2(t,col.y);id.yz=ivec2(i,id.y);}
+            else{key.z=k;col.z=t;id.z=i;}
+        }
+        int blend=reg(80),effect=(mask&32)!=0 && (blend&(1<<id.x))!=0?(blend>>6)&3:0;
+        int eva=min(16,reg(82)&31),evb=min(16,(reg(82)>>8)&31),evy=min(16,reg(84)&31);
+        bool semi=id.x==4 && alpha>=0;
+        if(poly && id.x==0){
+            lower=col.y;
+            if(effect>=2)upper=(effect==2?0xffffff:0)|((evy*255/16)<<24);
+        }else{
+            int c=col.x,a=255;
+            if((semi || effect==1) && (blend&(256<<id.y))!=0){
+                if(semi && alpha<16){eva=alpha+1;evb=16-eva;}
+                if(poly && id.y==0){a=eva*255/16;lower=col.z;}
+                else c=mix16(c,col.y,eva,evb);
+            }else if(effect>=2)c=fade(c,effect,evy);
+            if(poly)upper=c|(a<<24);else lower=c;
+        }
+    }
+    if(engine!=0){
+        int m=reg(108);
+        if((m>>14)==1||(m>>14)==2)lower=fade(lower,(m>>14)==1?2:3,min(16,m&31));
+    }else pixels[offset+mainWidth*192]=uint(upper);
+    pixels[offset]=uint(lower)|0xff000000u;
+}

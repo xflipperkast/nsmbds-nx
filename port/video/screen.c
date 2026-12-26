@@ -1,12 +1,85 @@
 #include "port.h"
 #include "gpu2d.h"
+#include "batch.h"
 #include <string.h>
+#ifndef __SWITCH__
+#include <pthread.h>
+#include <semaphore.h>
+typedef pthread_t Thread;
+typedef sem_t Signal;
+static void wake(Signal *s){sem_post(s);}
+static void wait_signal(Signal *s){while(sem_wait(s)){}}
+#endif
 int g_present_prof;
 const uint32_t g_vram_bank_offset[9]={0,0x20000,0x40000,0x60000,0x80000,0x90000,0x94000,0x98000,0xa0000};
 const uint32_t g_vram_bank_size[9]={0x20000,0x20000,0x20000,0x20000,0x10000,0x4000,0x4000,0x8000,0x4000};
 uint8_t *g_vram_banks=(uint8_t*)0x86800000u;
 static FrameSnapshot frame;
+void video_lines(unsigned course,const uint32_t *scroll){
+    frame.scroll1=course && scroll[0];
+    frame.scroll3=course && scroll[1];
+    if(frame.scroll1)memcpy(frame.line1,(void*)(uintptr_t)scroll[0],sizeof frame.line1);
+    if(frame.scroll3)memcpy(frame.line3,(void*)(uintptr_t)scroll[1],sizeof frame.line3);
+}
+const FrameSnapshot *video_snapshot(void){return &frame;}
+#ifndef __SWITCH__
 static uint32_t layer[256*192],screens[2][256*192];
+// Each worker owns a disjoint range of scanlines on both displays. The game,
+// texture decoder and display upload run outside this parallel section.
+typedef struct {
+    Thread thread;
+    Signal start, done;
+    int first, end;
+    bool stop;
+} Worker;
+static Worker workers[2];
+static int active;
+static void draw_rows(int first,int end){
+    if(gpu_frame){
+        gpu2d_split_rows(&frame,batch.pixels,first,end);
+        return;
+    }
+    soft3d_render_rows(gx3d_displayed(),layer,first,end);
+    gpu2d_render_rows(&frame,layer,screens[0],screens[1],first,end);
+}
+static void render_worker(void *arg){
+    Worker *w=arg;
+    for(;;){
+        wait_signal(&w->start);
+        if(w->stop)return;
+        draw_rows(w->first,w->end);
+        wake(&w->done);
+    }
+}
+static void *test_worker(void *arg){render_worker(arg);return NULL;}
+int video_open(void){
+    for(int i=0;i<3 && active<2;i++){
+        Worker *w=&workers[active];
+        w->stop=false;
+        if(sem_init(&w->start,0,0))break;
+        if(sem_init(&w->done,0,0)){sem_destroy(&w->start);break;}
+        if(pthread_create(&w->thread,NULL,test_worker,w)){
+            sem_destroy(&w->start);sem_destroy(&w->done);break;
+        }
+        active++;
+    }
+    int height=192/(active+1);
+    for(int i=0;i<active;i++){
+        workers[i].first=(i+1)*height;
+        workers[i].end=(i+2)*height;
+    }
+    return active;
+}
+void video_close(void){
+    while(active){
+        Worker *w=&workers[--active];
+        w->stop=true;
+        wake(&w->start);
+        pthread_join(w->thread,NULL);
+        sem_destroy(&w->start);sem_destroy(&w->done);
+    }
+}
+#endif
 void video_command(uint32_t addr,uint32_t v){
     if(addr==0x84000400)gx3d_fifo_write(v);
     else gx3d_port_write(addr,v);
@@ -18,9 +91,24 @@ uint32_t *video_frame(void){
     memcpy(frame.oam,(void*)0x87000000,sizeof frame.oam);
     memcpy(frame.vramcnt,frame.io+0x240,10);
     memcpy(frame.vram,g_vram_banks,sizeof frame.vram);
-    const Gx3dFrame *g=gx3d_displayed();
-    soft3d_render(g,&frame,layer);
-    gpu2d_render(&frame,layer,screens[0],screens[1],0);
-    if(IO32(0x64)>>31)gpu2d_capture(&frame,screens[gpu2d_engine_a_on_top(&frame)?0:1],layer);
+#ifdef __SWITCH__
+    static Gx3dFrame empty;
+    bool cap=(frame.io[0x67]&128)!=0;
+    gpu_frame=((IO32(0)&0x30188)==0x10108 || (cap&&(frame.io[0x67]&1))) && gx3d_displayed()->polygon_count;
+    const Gx3dFrame *geometry=gpu_frame?gx3d_displayed():&empty;
+    prepare_textures(geometry,&frame);
+    if(!batch_prepare(geometry,gpu2d_engine_a_on_top(&frame),cap?0:IO16(0x6c)))return NULL;
+    return batch.pixels;
+#else
+    prepare_textures(gx3d_displayed(),&frame);
+    gpu_frame=gpu_enabled && (IO32(0)&0x30188)==0x10108 && !(frame.io[0x67]&0x80)
+              && gx3d_displayed()->polygon_count
+              && batch_prepare(gx3d_displayed(),gpu2d_engine_a_on_top(&frame),IO16(0x6c));
+    // Display capture writes a whole VRAM bank and finishes only once.
+    int n=(frame.io[0x67]&0x80) || g_present_prof ? 0 : active;
+    for(int i=0;i<n;i++)wake(&workers[i].start);
+    draw_rows(0,192/(n+1));
+    for(int i=0;i<n;i++)wait_signal(&workers[i].done);
     return screens[0];
+#endif
 }

@@ -65,8 +65,12 @@ int gpu2d_back_layer_2d(const FrameSnapshot *f, bool engine_a);
 // The layers that are on: bits 0-3 BG0-3, bit 4 OBJ.
 unsigned gpu2d_layers_on(const FrameSnapshot *f, bool engine_a);
 
-// Software 3D rasteriser at the DS resolution (host tests and fallback).
-void soft3d_render(const Gx3dFrame *frame, const FrameSnapshot *f, uint32_t *out);
+const FrameSnapshot *video_snapshot(void);
+void prepare_textures(const Gx3dFrame *frame, const FrameSnapshot *f);
+void gpu2d_split_rows(const FrameSnapshot *f,uint32_t *pixels,int first,int end);
+void soft3d_render_rows(const Gx3dFrame *frame, uint32_t *out, int first, int end);
+void gpu2d_render_rows(const FrameSnapshot *f, const uint32_t *layer3d, uint32_t *top, uint32_t *bottom,
+                       int first, int end);
 
 // Display capture, as configured by DISPCAPCNT in the snapshot: writes into the live VRAM banks (g_vram_banks) so
 // that the next snapshots see it. engineA: engine A's output line buffer (before master brightness), layer3d: 3D.

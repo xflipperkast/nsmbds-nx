@@ -1,16 +1,34 @@
 #include <switch.h>
 #include <deko3d.h>
 #include <string.h>
+#include "batch.h"
+#include "settings.h"
+#include "layers.h"
+enum { MAX_W=342*8, MAX_H=192*8, TARGET_H=MAX_H+192 };
+static DkMemBlock scene_mem,ui_mem,ui_upload;
+static DkImage scene,ui;
+static DkImageView target,panel;
 
-// The game renderer produces RGBA8 pixels. The Switch GPU uploads, scales and
-// composites both displays using its 2D engine, with a single synchronized upload.
+// The graphics queue draws the 3D scene between two layers of DS pixels.
+// A compute dispatch supplies both layers and the touch screen.
 static DkDevice dev;
 static DkQueue queue;
 static DkCmdBuf cmd;
+static struct {
+    DkCmdBuf list;
+    DkMemBlock commands,upload,geometry,texels,ui_upload;
+    DkFence fence;
+    bool submitted;
+} ring[2];
 static DkSwapchain swap;
-static DkMemBlock fbmem,texmem,upload,commands;
-static DkImage fb[2],tex;
-static DkImageView view[2],src;
+static DkMemBlock fbmem,readback,upload;
+static DkImage fb[3];
+static DkImageView view[3];
+static DkMemBlock code, geometry, texels, zmem;
+static DkImage zimage;
+static DkImageView zview;
+static DkShader vert,frag,modulate,layers,hud_shader;
+extern const u8 scene_vert[],scene_frag[],scene_modulate[],scene_layers[],scene_hud[],scene_end[];
 static DkMemBlock block(uint32_t n,uint32_t flags){
     DkMemBlockMaker m;
     dkMemBlockMakerDefaults(&m,dev,(n+4095)&~4095);
@@ -34,57 +52,293 @@ static DkMemBlock images(DkImage*i,DkImageView*v,int n,int w,int h,bool present)
     }
     return b;
 }
+static void open_scene(void){
+    u32 bytes=(uintptr_t)scene_end-(uintptr_t)scene_vert;
+    code=block((bytes+DK_SHADER_CODE_UNUSABLE_SIZE+4095)&~4095,
+               DkMemBlockFlags_Code|DkMemBlockFlags_CpuUncached);
+    memcpy(dkMemBlockGetCpuAddr(code),scene_vert,bytes);
+    DkShaderMaker sh;
+    dkShaderMakerDefaults(&sh,code,0);
+    dkShaderInitialize(&vert,&sh);
+    dkShaderMakerDefaults(&sh,code,(uintptr_t)scene_frag-(uintptr_t)scene_vert);
+    dkShaderInitialize(&frag,&sh);
+    dkShaderMakerDefaults(&sh,code,(uintptr_t)scene_modulate-(uintptr_t)scene_vert);
+    dkShaderInitialize(&modulate,&sh);
+    dkShaderMakerDefaults(&sh,code,(uintptr_t)scene_layers-(uintptr_t)scene_vert);
+    dkShaderInitialize(&layers,&sh);
+    dkShaderMakerDefaults(&sh,code,(uintptr_t)scene_hud-(uintptr_t)scene_vert);
+    dkShaderInitialize(&hud_shader,&sh);
+    DkImageLayoutMaker lm;
+    dkImageLayoutMakerDefaults(&lm,dev);
+    lm.flags=DkImageFlags_UsageRender;
+    lm.format=DkImageFormat_ZF32;
+    lm.dimensions[0]=MAX_W;lm.dimensions[1]=TARGET_H;
+    scene_mem=images(&scene,&target,1,MAX_W,TARGET_H,false);
+    ui_mem=images(&ui,&panel,1,PANEL_W,PANEL_H,false);
+    DkImageLayout l;
+    dkImageLayoutInitialize(&l,&lm);
+    zmem=block((dkImageLayoutGetSize(&l)+4095)&~4095,DkMemBlockFlags_Image);
+    dkImageInitialize(&zimage,&l,zmem,0);
+    dkImageViewDefaults(&zview,&zimage);
+    gpu_enabled=dkShaderIsValid(&vert)&&dkShaderIsValid(&frag)&&dkShaderIsValid(&layers)&&dkShaderIsValid(&hud_shader);
+}
+static void scale_screen(int slot,int i,DkImageView *from,DkImageRect r){
+    Screen b=screen_bounds(i);
+    if(!b.w)return;
+    if(fullscreen_course() && batch.width==256)b=(Screen){160,0,960,720};
+    DkImageRect d={b.x,b.y,0,b.w,b.h,1};
+    dkCmdBufBlitImage(cmd,from,&r,&view[slot],&d,
+        option[FILTER]?DkBlitFlag_FilterLinear:DkBlitFlag_FilterNearest,0);
+}
+static void viewport(DkImageRect r){
+    DkViewport vp={r.x,r.y,r.width,r.height,0,1};
+    DkScissor sc={r.x,r.y,r.width,r.height};
+    dkCmdBufSetViewports(cmd,0,&vp,1);
+    dkCmdBufSetScissors(cmd,0,&sc,1);
+}
+// Draw only 16-pixel strips containing foreground. A map's 2D layer is
+// almost entirely transparent except for the counters along its edges.
+static LayerBounds bounds;
+static void draw_foreground(unsigned scale){
+    for(unsigned j=0;j<12;j++){
+        unsigned left=bounds.left[j],right=bounds.right[j];
+        if(right<=left)continue;
+        DkScissor sc={left*scale,j*16*scale,(right-left)*scale,16*scale};
+        dkCmdBufSetScissors(cmd,0,&sc,1);
+        dkCmdBufDraw(cmd,DkPrimitive_Triangles,3,1,3,0);
+    }
+}
+static void draw_scene(int slot,bool capture){
+    const FrameSnapshot *f=video_snapshot();
+    bool hud=fullscreen_course() && batch.top && batch.width==342 && option[HUD];
+    bool only3d=capture && (f->io[0x67]&1);
+    // Keep the 2D artwork in output space. Only the polygon pass needs
+    // supersampling; its premultiplied RGBA resolves over the backdrop.
+    bool wide=gpu_frame && batch.width==342 && fullscreen_course() && !capture;
+    if(hud){
+        for(int i=0;i<3;i++){
+            GpuVertex v=batch.vertices[6+i];
+            v.s*=1280.f/256;v.t*=128.f/192;
+            v.bright=option[STARS]|(option[LIVES]<<1);
+            batch.vertices[batch.count+i]=v;
+        }
+    }
+    u32 vb=(batch.count+(hud?3:0))*sizeof(GpuVertex),pb=batch.used*4;
+    memcpy(dkMemBlockGetCpuAddr(geometry),batch.vertices,vb);
+    u32 first=2*batch.width*192+PIXELS;
+    memcpy((uint32_t*)dkMemBlockGetCpuAddr(texels)+first,batch.pixels+first,pb-first*4);
+    upload_layers(f,dkMemBlockGetCpuAddr(upload),&bounds);
+    const DkShader *compute=&layers;
+    dkCmdBufBindShaders(cmd,DkStageFlag_Compute,&compute,1);
+    dkCmdBufBindStorageBuffer(cmd,DkStage_Compute,0,dkMemBlockGetGpuAddr(upload),LAYER_BYTES);
+    dkCmdBufBindStorageBuffer(cmd,DkStage_Compute,1,dkMemBlockGetGpuAddr(texels),pb);
+    dkCmdBufDispatchCompute(cmd,(batch.width+15)/16,24,2);
+    dkCmdBufBarrier(cmd,DkBarrier_Primitives,DkInvalidateFlags_Shader);
+    int scale=gpu_frame && !capture?option[SCALE]:1;
+    DkImageRect main={0,0,0,batch.width*scale,192*scale,1};
+    DkImageRect sub={0,MAX_H,0,256,192,1};
+    dkCmdBufBindRenderTarget(cmd,&target,&zview);
+    viewport(main);
+    dkCmdBufClearColorFloat(cmd,0,15,0,0,0,(only3d||wide)?0:1);
+    dkCmdBufClearDepthStencil(cmd,true,1,0,0);
+    const DkShader *pipeline[]={&vert,&frag};
+    dkCmdBufBindShaders(cmd,DkStageFlag_GraphicsMask,pipeline,2);
+    dkCmdBufBindStorageBuffer(cmd,DkStage_Vertex,0,dkMemBlockGetGpuAddr(geometry),vb);
+    dkCmdBufBindStorageBuffer(cmd,DkStage_Fragment,0,dkMemBlockGetGpuAddr(texels),pb);
+    DkRasterizerState rs;
+    dkRasterizerStateDefaults(&rs);
+    rs.cullMode=DkFace_None;
+    dkCmdBufBindRasterizerState(cmd,&rs);
+    DkColorWriteState cw;
+    dkColorWriteStateDefaults(&cw);
+    dkCmdBufBindColorWriteState(cmd,&cw);
+    DkColorState color;
+    dkColorStateDefaults(&color);
+    dkCmdBufBindColorState(cmd,&color);
+    DkDepthStencilState depth;
+    dkDepthStencilStateDefaults(&depth);
+    depth.depthTestEnable=depth.depthWriteEnable=0;
+    dkCmdBufBindDepthStencilState(cmd,&depth);
+    if(!fullscreen_course()){
+        viewport(sub);
+        dkCmdBufDraw(cmd,DkPrimitive_Triangles,3,1,6,0);
+    }
+    viewport(main);
+    if(!wide && !only3d && (!bounds.black || batch.vertices[0].bright>>14==1))
+        dkCmdBufDraw(cmd,DkPrimitive_Triangles,3,1,0,0);
+    depth.depthTestEnable=depth.depthWriteEnable=1;
+    dkCmdBufBindDepthStencilState(cmd,&depth);
+    bool simple=dkShaderIsValid(&modulate) && !(batch.vertices[0].bright>>14);
+    for(unsigned i=9;simple && i<batch.count;i+=3){
+        const GpuVertex *v=&batch.vertices[i];
+        simple=(v->format&0x1c000000) && !(v->attr&48);
+    }
+    if(simple){
+        pipeline[1]=&modulate;
+        dkCmdBufBindShaders(cmd,DkStageFlag_GraphicsMask,pipeline,2);
+    }
+    if(batch.opaque>9)dkCmdBufDraw(cmd,DkPrimitive_Triangles,batch.opaque-9,1,9,0);
+    DkBlendState blend;
+    dkBlendStateDefaults(&blend);
+    if(wide)blend.dstAlphaBlendFactor=DkBlendFactor_InvSrcAlpha;
+    dkColorStateSetBlendEnable(&color,0,true);
+    dkCmdBufBindColorState(cmd,&color);
+    dkCmdBufBindBlendState(cmd,0,&blend);
+    depth.depthWriteEnable=0;
+    dkCmdBufBindDepthStencilState(cmd,&depth);
+    if(batch.count>batch.opaque)
+        dkCmdBufDraw(cmd,DkPrimitive_Triangles,batch.count-batch.opaque,1,batch.opaque,0);
+    depth.depthTestEnable=0;
+    dkCmdBufBindDepthStencilState(cmd,&depth);
+    if(simple){
+        pipeline[1]=&frag;
+        dkCmdBufBindShaders(cmd,DkStageFlag_GraphicsMask,pipeline,2);
+    }
+    if(gpu_frame && !only3d && !wide)draw_foreground(scale);
+    if(capture){
+        dkCmdBufBarrier(cmd,DkBarrier_Full,DkInvalidateFlags_Image);
+        DkCopyBuf dst={dkMemBlockGetGpuAddr(readback),0,0};
+        dkCmdBufCopyImageToBuffer(cmd,&target,&main,&dst,0);
+    }
+    dkCmdBufBarrier(cmd,DkBarrier_Full,DkInvalidateFlags_Image);
+    dkCmdBufBindRenderTarget(cmd,&view[slot],NULL);
+    viewport((DkImageRect){0,0,0,1280,720,1});
+    if(wide){
+        DkImageRect screen={0,0,0,1280,720,1};
+        dkColorStateSetBlendEnable(&color,0,false);
+        dkCmdBufBindColorState(cmd,&color);
+        dkCmdBufDraw(cmd,DkPrimitive_Triangles,3,1,0,0);
+        dkCmdBufBarrier(cmd,DkBarrier_Full,DkInvalidateFlags_Image);
+        dkCmdBufBlitImage(cmd,&target,&main,&view[slot],&screen,
+            DkBlitFlag_ModePremultBlend | (option[FILTER]?DkBlitFlag_FilterLinear:0),0xffffffffu);
+        dkCmdBufBarrier(cmd,DkBarrier_Full,DkInvalidateFlags_Image);
+        dkColorStateSetBlendEnable(&color,0,true);
+        dkCmdBufBindColorState(cmd,&color);
+        // Centre exactly 256 x 192 DS pixels in 960 x 720. The remaining
+        // background spans the full width, including fractional edge texels.
+        DkViewport vp={-1.25f,0,1282.5f,720,0,1};
+        dkCmdBufSetViewports(cmd,0,&vp,1);
+        dkCmdBufDraw(cmd,DkPrimitive_Triangles,3,1,3,0);
+        dkCmdBufBarrier(cmd,DkBarrier_Full,DkInvalidateFlags_Image);
+    }else{
+        dkCmdBufClearColorFloat(cmd,0,15,0.015f,0.020f,0.03f,1);
+        dkCmdBufBarrier(cmd,DkBarrier_Full,DkInvalidateFlags_Image);
+        scale_screen(slot,batch.top?0:1,&target,main);
+        scale_screen(slot,batch.top?1:0,&target,sub);
+    }
+    if(hud){
+        dkCmdBufBarrier(cmd,DkBarrier_Full,DkInvalidateFlags_Image);
+        pipeline[1]=&hud_shader;
+        dkCmdBufBindShaders(cmd,DkStageFlag_GraphicsMask,pipeline,2);
+        viewport((DkImageRect){0,592,0,1280,128,1});
+        dkCmdBufDraw(cmd,DkPrimitive_Triangles,3,1,batch.count,0);
+        dkCmdBufBarrier(cmd,DkBarrier_Full,DkInvalidateFlags_Image);
+    }
+}
 void display_open(void){
     DkDeviceMaker dm;
     dkDeviceMakerDefaults(&dm);
+    dm.flags|=DkDeviceFlags_DepthMinusOneToOne;
     dev=dkDeviceCreate(&dm);
-    fbmem=images(fb,view,2,1280,720,true);
-    texmem=images(&tex,&src,1,256,384,false);
-    const DkImage *list[]={fb,fb+1};
+    open_scene();
+    fbmem=images(fb,view,3,1280,720,true);
+    readback=block(PIXELS*4,DkMemBlockFlags_CpuUncached);
+    const DkImage *list[]={fb,fb+1,fb+2};
     DkSwapchainMaker sm;
-    dkSwapchainMakerDefaults(&sm,dev,nwindowGetDefault(),list,2);
+    dkSwapchainMakerDefaults(&sm,dev,nwindowGetDefault(),list,3);
     swap=dkSwapchainCreate(&sm);
-    upload=block(256*384*4,DkMemBlockFlags_CpuUncached);
-    commands=block(65536,DkMemBlockFlags_CpuUncached);
-    DkCmdBufMaker cm;
-    dkCmdBufMakerDefaults(&cm,dev);
-    cmd=dkCmdBufCreate(&cm);
-    dkCmdBufAddMemory(cmd,commands,0,65536);
+    for(int i=0;i<2;i++){
+        ring[i].geometry=block(sizeof batch.vertices,DkMemBlockFlags_CpuUncached);
+        ring[i].texels=block(sizeof batch.pixels,DkMemBlockFlags_CpuUncached);
+        ring[i].ui_upload=block(PANEL_W*PANEL_H*4,DkMemBlockFlags_CpuUncached);
+        ring[i].upload=block(LAYER_BYTES,DkMemBlockFlags_CpuUncached);
+        ring[i].commands=block(65536,DkMemBlockFlags_CpuUncached);
+        DkCmdBufMaker cm;
+        dkCmdBufMakerDefaults(&cm,dev);
+        ring[i].list=dkCmdBufCreate(&cm);
+        dkCmdBufAddMemory(ring[i].list,ring[i].commands,0,65536);
+    }
     DkQueueMaker qm;
     dkQueueMakerDefaults(&qm,dev);
-    qm.flags=DkQueueFlags_Graphics;
+    qm.flags=DkQueueFlags_Graphics|DkQueueFlags_Compute;
     queue=dkQueueCreate(&qm);
 }
-void display_frame(const void*pixels,int layout){
-    dkQueueWaitIdle(queue);
-    int slot=dkQueueAcquireImage(queue,swap);
-    memcpy(dkMemBlockGetCpuAddr(upload),pixels,256*384*4);
-    dkCmdBufClear(cmd);
-    DkCopyBuf copy={dkMemBlockGetGpuAddr(upload),0,0};
-    DkImageRect full={0,0,0,256,384,1};
-    dkCmdBufCopyBufferToImage(cmd,&copy,&src,&full,0);
-    dkCmdBufBindRenderTarget(cmd,&view[slot],NULL);
-    dkCmdBufClearColorFloat(cmd,0,0xf,0.015f,0.020f,0.03f,1);
+static void composite(int slot,uint32_t *pixels,int h,DkImageRect r,DkImageRect d,bool alpha){
+    memcpy(dkMemBlockGetCpuAddr(ui_upload),pixels,PANEL_W*h*4);
+    DkCopyBuf copy={dkMemBlockGetGpuAddr(ui_upload),0,0};
+    DkImageRect all={0,0,0,PANEL_W,h,1};
+    dkCmdBufCopyBufferToImage(cmd,&copy,&panel,&all,0);
     dkCmdBufBarrier(cmd,DkBarrier_Full,DkInvalidateFlags_Image);
-    for(int i=0;i<2;i++){
-        DkImageRect r={0,192*i,0,256,192,1};
-        DkImageRect d;
-        if(layout==2)d=(DkImageRect){400,360*i,0,480,360,1};
-        else if(i==layout)d=(DkImageRect){0,0,0,960,720,1};
-        else d=(DkImageRect){960,240,0,320,240,1};
-        dkCmdBufBlitImage(cmd,&src,&r,&view[slot],&d,DkBlitFlag_FilterNearest,0);
+    dkCmdBufBlitImage(cmd,&panel,&r,&view[slot],&d,alpha?DkBlitFlag_ModeAlphaBlend:0,255);
+}
+static void overlay(int slot){
+    static uint32_t bitmap[PANEL_W*PANEL_H];
+    bool hud=fullscreen_course() && option[HUD];
+    if(menu){
+        settings_draw(bitmap);
+        DkImageRect r={0,0,0,1280,720,1};
+        composite(slot,bitmap,720,r,r,true);
+        return;
     }
+    if(option[FPS]){
+        int x=option[CORNER]&1?1172:12;
+        int y=option[CORNER]&2?676:12;
+        if(fullscreen_course()){
+            if(option[CORNER]&1)x-=hud&&y>500?130:0;
+            else x+=hud&&y>500?230:0;
+        }else if(option[LAYOUT]<2 && !(option[CORNER]&1))x=972;
+        static int previous=-1;
+        static uint32_t counter[PANEL_W*32];
+        if(fps!=previous){settings_draw(counter);previous=fps;}
+        DkImageRect r={0,0,0,96,32,1},d={x,y,0,96,32,1};
+        composite(slot,counter,32,r,d,false);
+    }
+}
+void display_frame(const void*pixels){
+    // CPU writes only to a retired frame. The GPU can finish the previous
+    // scene while the CPU submits the next one.
+    static unsigned cursor;
+    typeof(ring[0]) *entry=&ring[cursor++&1];
+    if(entry->submitted)dkFenceWait(&entry->fence,-1);
+    cmd=entry->list;
+    geometry=entry->geometry;
+    texels=entry->texels;
+    ui_upload=entry->ui_upload;
+    upload=entry->upload;
+    int slot=dkQueueAcquireImage(queue,swap);
+    dkCmdBufClear(cmd);
+    (void)pixels;
+    bool capture=!menu && (video_snapshot()->io[0x67]&128);
+    draw_scene(slot,capture);
+    if(menu||option[FPS])overlay(slot);
     dkQueueSubmitCommands(queue,dkCmdBufFinishList(cmd));
+    dkQueueSignalFence(queue,&entry->fence,true);
+    entry->submitted=true;
+    if(capture){
+        dkQueueFlush(queue);
+        dkFenceWait(&entry->fence,-1);
+        const uint32_t *data=dkMemBlockGetCpuAddr(readback);
+        gpu2d_capture(video_snapshot(),data,data);
+    }
     dkQueuePresentImage(queue,swap,slot);
 }
 void display_close(void){
     dkQueueWaitIdle(queue);
     dkQueueDestroy(queue);
-    dkCmdBufDestroy(cmd);
+    for(int i=0;i<2;i++){
+        dkCmdBufDestroy(ring[i].list);
+        dkMemBlockDestroy(ring[i].commands);
+        dkMemBlockDestroy(ring[i].upload);
+        dkMemBlockDestroy(ring[i].ui_upload);
+        dkMemBlockDestroy(ring[i].geometry);
+        dkMemBlockDestroy(ring[i].texels);
+    }
     dkSwapchainDestroy(swap);
-    dkMemBlockDestroy(commands);
-    dkMemBlockDestroy(upload);
-    dkMemBlockDestroy(texmem);
+    dkMemBlockDestroy(readback);
     dkMemBlockDestroy(fbmem);
+    dkMemBlockDestroy(scene_mem);
+    dkMemBlockDestroy(ui_mem);
+    dkMemBlockDestroy(zmem);
+    dkMemBlockDestroy(code);
     dkDeviceDestroy(dev);
 }

@@ -8,13 +8,23 @@ mkdir -p "$work/decomp"
 cd "$work"
 tar -C "$repo/decomp" -cf - src include libs | tar -xf - -C decomp
 cp -r "$repo/port" .
+gcc -Wall -Wextra -O2 port/settings.c port/test_settings.c -o check-settings
+scratch=$(mktemp -d)
+(cd "$scratch" && "$OLDPWD/check-settings")
+rm "$scratch/NSMBDS_NX.ini"
+rmdir "$scratch"
 python3 port/game.py test decomp
 ninja -C test -j 10
 cd test
 # Use glibc's exit handlers on Linux.
 grep -v 'exit_abort_and_flush' game.rsp >test.rsp
-gcc -m32 -no-pie -fno-pie -static -O2 -g -fno-strict-aliasing -ffunction-sections -fdata-sections \
+gcc -m32 -pthread -no-pie -fno-pie -static -O2 -g -fno-strict-aliasing -ffunction-sections -fdata-sections \
     -I../port/video -Wl,--defsym=SDK_IRQ_STACKSIZE=0x1000,--gc-sections \
     ../port/runtime.c ../port/video/*.c ../port/sound.c ../port/test.c pointers.S @test.rsp -lm -o game
 ./game "$rom" 4800
+timeout 60 ./game "$rom" 3750 pause
+timeout 60 ./game "$rom" 3300 item
 timeout 45 ./game "$rom" 1200 mini
+NSMB_BATCH_TEST=1 timeout 60 ./game "$rom" 3600
+NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 3600
+NSMB_BATCH_TEST=1 timeout 45 ./game "$rom" 1200 mini

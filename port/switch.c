@@ -10,18 +10,28 @@
 #include <errno.h>
 #include "port.h"
 #include "sound.h"
+#include "batch.h"
+#include "settings.h"
 
 extern const u32 game_image[];
 extern const u8 game_end[];
 extern void enter_game(uintptr_t entry);
 extern void video_command(u32,u32);
 extern u32 *video_frame(void);
-extern void display_open(void),display_frame(const void*,int),display_close(void);
+extern void display_open(void),display_frame(const void*),display_close(void);
 static PadState pad;
 static jmp_buf quit;
 static u32 startup;
 static unsigned frames;
-static int layout;
+static struct {
+    u64 last, late, elapsed, render, present;
+    unsigned ticks, shown, gpu;
+    bool skipped;
+} timing;
+static const void *last_pixels;
+static void apply_volume(void){
+    sound_volume(option[MASTER],option[MUSIC],option[EFFECTS]);
+}
 static char error[200];
 static FILE *logfile;
 static struct {uintptr_t address;void*backing;size_t size;} regions[12];
@@ -167,7 +177,34 @@ static u32 input(u32 *touch){
     padUpdate(&pad);
     u64 b=padGetButtons(&pad);
     if((b&HidNpadButton_Plus)&&(b&HidNpadButton_Minus))longjmp(quit,1);
-    if(padGetButtonsDown(&pad)&HidNpadButton_StickR)layout=(layout+1)%3;
+    static u64 blocked;
+    blocked&=b;
+    b&=~blocked;
+    if(last_pixels && (padGetButtonsDown(&pad)&HidNpadButton_ZL)){
+        menu=true;
+        while(menu){
+            display_frame(last_pixels);
+            if(!appletMainLoop())longjmp(quit,1);
+            padUpdate(&pad);
+            u64 down=padGetButtonsDown(&pad);
+            if(down&(HidNpadButton_B|HidNpadButton_ZL)){
+                menu=false;
+                blocked=padGetButtons(&pad);
+                if(!settings_save())trace("settings save failed",0);
+                apply_volume();
+                timing.last=0;
+                *touch=0;
+                return 0;
+            }
+            if(down&HidNpadButton_L)settings_page(-1);
+            if(down&HidNpadButton_R)settings_page(1);
+            if(down&(HidNpadButton_Up|HidNpadButton_StickLUp))settings_move(-1);
+            if(down&(HidNpadButton_Down|HidNpadButton_StickLDown))settings_move(1);
+            if(down&(HidNpadButton_Left|HidNpadButton_StickLLeft))settings_change(-1);
+            if(down&(HidNpadButton_Right|HidNpadButton_StickLRight|HidNpadButton_A))settings_change(1);
+        }
+    }
+    if(!(course_active&&option[ITEM]==1) && (padGetButtonsDown(&pad)&HidNpadButton_StickR))option[LAYOUT]=(option[LAYOUT]+1)%5;
     u32 keys=0;
     static const u64 mask[]={
         HidNpadButton_A,HidNpadButton_B,HidNpadButton_Minus,HidNpadButton_Plus,
@@ -179,14 +216,76 @@ static u32 input(u32 *touch){
     HidTouchScreenState state;
     if(hidGetTouchScreenStates(&state,1)&&state.count){
         int x=state.touches[0].x,y=state.touches[0].y;
-        int w=layout==0?320:layout==1?960:480;
-        x-=layout==0?960:layout==1?0:400;
-        y-=layout==0?240:layout==1?0:360;
-        if(x>=0&&x<w&&y>=0&&y<3*w/4)*touch=65536|((x*256/w)<<8)|(y*256/w);
+        Screen r=screen_bounds(1);
+        x-=r.x;
+        y-=r.y;
+        if(x>=0&&x<r.w&&y>=0&&y<r.h)*touch=65536|((x*256/r.w)<<8)|(y*192/r.h);
     }
-    if(b&HidNpadButton_ZR)*touch=65536|(128<<8)|96;
+    if(course_active){
+        static const u64 item_keys[]={HidNpadButton_ZR,HidNpadButton_StickR,HidNpadButton_StickL};
+        if(b&item_keys[option[ITEM]])*touch=65536|(216<<8)|152;
+        if(fullscreen_course() && hidGetTouchScreenStates(&state,1)&&state.count &&
+           state.touches[0].x>=1150 && state.touches[0].y>=590)*touch=65536|(216<<8)|152;
+    }else if(b&HidNpadButton_ZR)*touch=65536|(128<<8)|96;
     return keys;
 }
+static void present_game(void){
+    const u64 period=armGetSystemTickFreq()/60;
+    u64 now=armGetSystemTick();
+    static u64 start;
+    static unsigned shown;
+    u64 delta=now-timing.last;
+    if(!timing.last || delta>period*6){
+        // Exclude mode changes and time spent in the HOME menu.
+        timing=(typeof(timing)){0};
+        delta=period;
+        start=now;
+        shown=0;
+    }
+    timing.last=now;
+    timing.elapsed+=delta;
+    timing.ticks++;
+    u64 due=timing.late+delta;
+    timing.late=due>period ? due-period : 0;
+    if(timing.late>2*period)timing.late=2*period;
+    // Keep input, sound and the game clock running if a display deadline
+    // was missed. Always render capture frames and at least every other tick.
+    if(option[SKIP] && timing.late>=period && !timing.skipped && !(IO32(0x64)>>31)){
+        gx3d_vblank();
+        timing.skipped=true;
+    }else{
+        timing.skipped=false;
+        const void *pixels=video_frame();
+        if(!pixels){strcpy(error,"Scene exceeds texture budget.");longjmp(quit,1);}
+        timing.gpu+=gpu_frame;
+        u64 drawn=armGetSystemTick();
+        last_pixels=pixels;
+        display_frame(pixels);
+        shown++;
+        u64 elapsed=armGetSystemTick()-start;
+        if(elapsed>=armGetSystemTickFreq()){
+            fps=(shown*armGetSystemTickFreq()+elapsed/2)/elapsed;
+            start+=elapsed;
+            shown=0;
+        }
+        timing.render+=drawn-now;
+        timing.present+=armGetSystemTick()-drawn;
+        timing.shown++;
+    }
+    if(timing.ticks==300){
+        if(logfile){
+            u64 freq=armGetSystemTickFreq();
+            fprintf(logfile,"%u  ticks/s %u  fps %u  render_us %u  present_us %u  gpu_frames %u\n",frames,
+                (unsigned)((timing.ticks*freq+timing.elapsed/2)/timing.elapsed),
+                (unsigned)((timing.shown*freq+timing.elapsed/2)/timing.elapsed),
+                (unsigned)(armTicksToNs(timing.render)/1000/timing.shown),
+                (unsigned)(armTicksToNs(timing.present)/1000/timing.shown),timing.gpu);
+            fflush(logfile);
+        }
+        timing.elapsed=timing.render=timing.present=timing.ticks=timing.shown=timing.gpu=0;
+    }
+}
+
 static u32 service(u32 event,u32 a,u32 b,u32 c){
     void *p=(void*)(uintptr_t)a;
     switch(event){
@@ -195,11 +294,16 @@ static u32 service(u32 event,u32 a,u32 b,u32 c){
         trace("halt",a);longjmp(quit,1);
     case 1:
         if(!appletMainLoop())longjmp(quit,1);
+        course_active=b!=0;
+        video_lines(b,(const uint32_t*)(uintptr_t)c);
         frames++;
-        if(frames==1||!(frames%600))trace("frame",IO32(0));
+        if(frames==1||frames==2||frames==10||frames==60||frames==180||!(frames%600))
+            trace("frame",IO32(0));
         u32 keys=input(p);
         audio_frame();
-        display_frame(video_frame(),layout);
+        wide_course=fullscreen_course() && !(IO32(0x64)>>31);
+        present_game();
+        if(frames==1)trace("presented first frame",gpu_frame);
         return keys;
     case 2:trace(p,b);break;
     case 3:
@@ -230,6 +334,7 @@ static u32 service(u32 event,u32 a,u32 b,u32 c){
 // the native data image from the NRO on the host stack. Keep SD and ROM intact.
 static void restart_game(void){
     sound_reset();
+    timing.last=0;
     uintptr_t data=game_image[1];
     size_t text=data-0x90000000;
     size_t len=(uintptr_t)game_end-(uintptr_t)game_image-text;
@@ -254,17 +359,27 @@ int main(int argc,char **argv){
     else {
         logfile=fopen("NSMBDS_NX.log","w");
         if(load()){
+            settings_load();
+            settings_open();
+            apply_volume();
             display_open();
+            if(!gpu_enabled)strcpy(error,"Could not initialize deko3d shaders.");
             audio_open();
-            int reason=setjmp(quit);
-            if(reason!=1){
-                if(reason==2)restart_game();
+            // Avoid blocking on renderer worker events from the game's
+            // mapped stack. The graphics queue still draws the scene.
+            trace("single-thread submission",0);
+            if(!error[0])switch(setjmp(quit)){
+            case 2:
+                restart_game();
+                // fall through
+            case 0:
                 *(uintptr_t*)(uintptr_t)game_image[1]=(uintptr_t)service;
                 gx3d_init();
                 enter_game(game_image[0]);
             }
             audio_close();
             display_close();
+            settings_close();
         }
     }
     while(count){
@@ -275,7 +390,7 @@ int main(int argc,char **argv){
     if(error[0]){
         trace(error,0);
         consoleInit(NULL);
-        printf("\n  NSMBDS_NX   /   0.1.2\n\n  %s\n\n  Press + to exit.\n",error);
+        printf("\n  NSMBDS_NX   /   0.1.6\n\n  %s\n\n  Press + to exit.\n",error);
         while(appletMainLoop()){padUpdate(&pad);if(padGetButtonsDown(&pad)&HidNpadButton_Plus)break;consoleUpdate(NULL);}
         consoleExit(NULL);
     }

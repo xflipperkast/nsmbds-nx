@@ -8,6 +8,9 @@ extern "C" {
 #endif
 
 typedef struct FrameSnapshot {
+    uint16_t line1[192];
+    int32_t line3[192];
+    bool scroll1,scroll3;
     uint8_t io[0x1070];          // 0x04000000..: both 2D engines' registers (engine B at 0x1000)
     uint8_t palette[0x800];      // 0x05000000
     uint8_t oam[0x800];          // 0x07000000

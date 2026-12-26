@@ -6,6 +6,7 @@
 // whole polygons for the frame interpolation and the widescreen projection.
 #include "port.h"
 #include "gx.h"
+#include "batch.h"
 
 #include <string.h>
 
@@ -215,6 +216,7 @@ static void emit_polygon(const GxVertex *v, int count) {
         int outside = 0;
         for (int i = 0; i < count; i++) {
             int32_t c = plane < 2 ? v[i].x : plane < 4 ? v[i].y : v[i].z;
+            if (wide_course && plane<2) c=(int32_t)((int64_t)c*256/342);
             if (plane & 1 ? c > v[i].w : c < -v[i].w) {
                 outside++;
             }

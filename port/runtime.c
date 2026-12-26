@@ -34,9 +34,16 @@ int nx_save(u32 src,u32 dst,u32 len,u32 type){
     else return 0;
     return 1;
 }
+u32 nx_course;
+static u32 scroll[2];
+void nx_lines(const void *bg1,const void *bg3){
+    scroll[0]=(u32)bg1;
+    scroll[1]=(u32)bg3;
+}
 void nx_frame(void){
     if(dirty && host(3,(u32)save,sizeof save,0))dirty=0;
-    nx_keys=host(1,(u32)&nx_touch,0,0);
+    nx_keys=host(1,(u32)&nx_touch,nx_course,(u32)scroll);
+    nx_lines(0,0);
     REG(uint16_t,0x130)=~nx_keys&1023;
     *(volatile uint16_t*)0x827fffa8u=(~(nx_keys>>10)&3)|0x40;
     nx_ticks+=8753;
@@ -48,6 +55,15 @@ void nx_restart(u32 startup){
 }
 void nx_gx(u32 addr,u32 data){host(4,addr,data,0);}
 void nx_fifo(const void *src,u32 len){host(5,(u32)src,len,0);}
+void nx_sub_obj(u32 from,u32 to){
+    if(from==to)return;
+    void *window=(void*)0x86600000u;
+    void *bankD=(void*)0x86860000u,*bankI=(void*)0x868a0000u;
+    if(from==8)memcpy(bankD,window,0x20000);
+    if(from==256)memcpy(bankI,window,0x4000);
+    if(to==8)memcpy(window,bankD,0x20000);
+    if(to==256)memcpy(window,bankI,0x4000);
+}
 void nx_copy(const void *src,void *dst,u32 n){
     if((u32)dst>=0x06000000 && (u32)dst<0x06900000)dst=(void*)((u32)dst+0x80000000u);
     if((u32)dst>=0x84000400u && (u32)dst<0x84000600u){

@@ -3,6 +3,7 @@
 #include "port.h"
 #include "gpu2d.h"
 #include "tex.h"
+#include "batch.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -19,8 +20,14 @@ typedef struct TexEntry {
 
 static TexEntry s_cache[512];
 static int s_cache_count;
+static const uint32_t *s_textures[GX_MAX_POLYGONS];
+static unsigned offsets[GX_MAX_POLYGONS];
+GpuBatch batch;
+bool gpu_enabled, gpu_frame;
+bool wide_course;
 
 static const uint32_t *texture(const VramMap *map, const uint8_t *vram, uint32_t teximage, uint32_t pltt) {
+    if (!(teximage & (7u << 26))) return NULL;
     uint32_t key = teximage & 0x3fffffff;
     for (int i = 0; i < s_cache_count; i++) {
         if (s_cache[i].teximage == key && s_cache[i].pltt == pltt) {
@@ -32,7 +39,7 @@ static const uint32_t *texture(const VramMap *map, const uint8_t *vram, uint32_t
     }
     uint32_t w = TEX_WIDTH(teximage), h = TEX_HEIGHT(teximage);
     uint32_t *t = malloc(w * h * 4);
-    if (!tex_decode(map, vram, teximage, pltt, t)) {
+    if (!t || !tex_decode(map, vram, teximage, pltt, t)) {
         free(t);
         return NULL;
     }
@@ -48,6 +55,7 @@ static void cache_clear(void) {
     s_cache_count = 0;
 }
 
+#ifndef __SWITCH__
 static float s_depth[256 * 192];
 
 static uint32_t sample(const uint32_t *tex, uint32_t teximage, float s, float t) {
@@ -55,20 +63,20 @@ static uint32_t sample(const uint32_t *tex, uint32_t teximage, float s, float t)
     int u = (int) floorf(s / 16.0f), v = (int) floorf(t / 16.0f);
     if (teximage & (1u << 16)) {
         if (teximage & (1u << 18)) {
-            int p = ((u % (2 * w)) + 2 * w) % (2 * w);
+            int p = u & (2 * w - 1);
             u = p >= w ? 2 * w - 1 - p : p;
         } else {
-            u = ((u % w) + w) % w;
+            u &= w - 1;
         }
     } else {
         u = u < 0 ? 0 : u >= w ? w - 1 : u;
     }
     if (teximage & (1u << 17)) {
         if (teximage & (1u << 19)) {
-            int p = ((v % (2 * h)) + 2 * h) % (2 * h);
+            int p = v & (2 * h - 1);
             v = p >= h ? 2 * h - 1 - p : p;
         } else {
-            v = ((v % h) + h) % h;
+            v &= h - 1;
         }
     } else {
         v = v < 0 ? 0 : v >= h ? h - 1 : v;
@@ -77,18 +85,20 @@ static uint32_t sample(const uint32_t *tex, uint32_t teximage, float s, float t)
 }
 
 static void raster_triangle(const V *a, const V *b, const V *c, const GxPolygon *p, const uint32_t *tex,
-                            uint32_t *out, bool translucent_pass) {
+                            uint32_t *out, bool translucent_pass, int first, int end) {
     float area = (b->x - a->x) * (c->y - a->y) - (b->y - a->y) * (c->x - a->x);
     if (fabsf(area) < 1e-6f) return;
     int minx = (int) floorf(fminf(a->x, fminf(b->x, c->x))), maxx = (int) ceilf(fmaxf(a->x, fmaxf(b->x, c->x)));
     int miny = (int) floorf(fminf(a->y, fminf(b->y, c->y))), maxy = (int) ceilf(fmaxf(a->y, fmaxf(b->y, c->y)));
     if (minx < 0) minx = 0;
-    if (miny < 0) miny = 0;
+    if (miny < first) miny = first;
     if (maxx > 255) maxx = 255;
-    if (maxy > 191) maxy = 191;
+    if (maxy >= end) maxy = end - 1;
+    if (miny > maxy || minx > maxx) return;
     uint32_t alpha = (p->attr >> 16) & 31;
     if (alpha == 0) alpha = 31; // wireframe drawn solid here
     uint32_t mode = (p->attr >> 4) & 3;
+    if (mode == 3) return; // Shadow stencil is unsupported.
     bool depth_equal = p->attr & (1u << 14);
     bool update_depth = !translucent_pass || (p->attr & (1u << 11));
     for (int y = miny; y <= maxy; y++) {
@@ -126,7 +136,6 @@ static void raster_triangle(const V *a, const V *b, const V *c, const GxPolygon 
                     ca = ca * ta / 31;
                 }
             }
-            if (mode == 3) continue; // shadow polygons need the stencil logic: skipped here
             uint32_t *o = &out[y * 256 + x];
             if (ca < 31 && (*o >> 24)) {
                 uint32_t d = *o;
@@ -161,18 +170,89 @@ static int clip_near(const V *in, int n, V *out) {
     return m;
 }
 
-void soft3d_render(const Gx3dFrame *frame, const FrameSnapshot *f, uint32_t *out) {
+// Decode each visible texture once before sharing read-only data across rows.
+#endif
+void prepare_textures(const Gx3dFrame *frame, const FrameSnapshot *f) {
     VramMap map;
     vram_map_build(&map, f->vramcnt);
     cache_clear();
+    for (uint32_t i = 0; i < frame->polygon_count; i++) {
+        const GxPolygon *p = &frame->polygons[i];
+        if (p->hidden) continue;
+        s_textures[i] = (frame->disp3dcnt & 1) ? texture(&map, f->vram, p->teximage, p->pltt) : NULL;
+    }
+}
+
+// Three full-screen triangles provide the background, foreground and
+// independent second screen. Polygon lists start at vertex nine.
+bool batch_prepare(const Gx3dFrame *g, bool top, uint16_t brightness) {
+    batch.top=top;
+    batch.count=9;
+    batch.width=wide_course && top ? 342 : 256;
+    batch.used=2*batch.width*192+PIXELS;
+    unsigned base[512];
+    for(int k=0;k<3;k++){
+        for(int i=0;i<3;i++){
+            float s=i==1?2:0, t=i==2?2:0;
+            batch.vertices[k*3+i]=(GpuVertex){
+                .x=2*s-1,.y=1-2*t,.w=1,.s=s*(k==2?256:batch.width),.t=t*192,
+                .format=k==2?256:batch.width,.offset=k*batch.width*192,.kind=k+1,.bright=k==2?0:brightness};
+        }
+    }
+    for(int i=0;i<s_cache_count;i++){
+        TexEntry *e=s_cache+i;
+        unsigned size=TEX_WIDTH(e->teximage)*TEX_HEIGHT(e->teximage);
+        if(size>MAX_TEXELS-batch.used)return false;
+        base[i]=batch.used;
+        memcpy(batch.pixels+batch.used,e->texels,size*4);
+        batch.used+=size;
+    }
+    for(unsigned i=0;i<g->polygon_count;i++){
+        const GxPolygon *p=g->polygons+i;
+        if(p->hidden || !s_textures[i])continue;
+        int j=0;
+        while(j<s_cache_count && s_cache[j].texels!=s_textures[i])j++;
+        if(j==s_cache_count)return false;
+        offsets[i]=base[j];
+    }
+    for(int pass=0;pass<2;pass++){
+        for(unsigned i=0;i<g->polygon_count;i++){
+            const GxPolygon *p=g->polygons+i;
+            if(p->hidden || ((p->attr>>4)&3)==3)continue;
+            unsigned a=(p->attr>>16)&31, fmt=(p->teximage>>26)&7;
+            if(!a)a=31;
+            if((a<31 || fmt==1 || fmt==6)!=pass)continue;
+            const uint8_t *vp=p->viewport;
+            float width=(vp[2]-vp[0]+1)/256.f, height=(vp[3]-vp[1]+1)/192.f;
+            GpuVertex v[4];
+            for(unsigned k=0;k<p->count;k++){
+                const GxVertex *src=g->vertices+p->first+k;
+                float w=src->w/4096.f;
+                v[k]=(GpuVertex){
+                    width*src->x/4096.f+(width+vp[0]/128.f-1)*w,
+                    height*src->y/4096.f+(height+vp[1]/96.f-1)*w,
+                    src->z/4096.f,w,src->s/16.f,src->t/16.f,
+                    (src->r*255u/31) | (src->g*255u/31)<<8 | (src->b*255u/31)<<16 | (a*255u/31)<<24,
+                    p->attr,s_textures[i]?p->teximage:0,offsets[i],brightness,0};
+                v[k].x*=256.f/batch.width;
+            }
+            static const unsigned index[]={0,1,2,0,2,3};
+            for(unsigned k=0;k<(p->count==3?3:6);k++)batch.vertices[batch.count++]=v[index[k]];
+        }
+        if(!pass)batch.opaque=batch.count;
+    }
+    return true;
+}
+
+#ifndef __SWITCH__
+void soft3d_render_rows(const Gx3dFrame *frame, uint32_t *out, int first, int end) {
     uint32_t clear = frame->clear_color;
     uint32_t cr = clear & 31, cg = (clear >> 5) & 31, cb = (clear >> 10) & 31, ca = (clear >> 16) & 31;
     uint32_t clear_px = (cr * 255 / 31) | (cg * 255 / 31) << 8 | (cb * 255 / 31) << 16 | ca << 24;
-    for (int i = 0; i < 256 * 192; i++) {
+    for (int i = 256 * first; i < 256 * end; i++) {
         out[i] = clear_px;
         s_depth[i] = 1e30f;
     }
-    bool texturing = frame->disp3dcnt & 1;
     for (int pass = 0; pass < 2; pass++) {
         for (uint32_t i = 0; i < frame->polygon_count; i++) {
             if (frame->polygons[i].hidden) continue;
@@ -181,7 +261,7 @@ void soft3d_render(const Gx3dFrame *frame, const FrameSnapshot *f, uint32_t *out
             bool fmt_alpha = ((p->teximage >> 26) & 7) == 1 || ((p->teximage >> 26) & 7) == 6;
             bool translucent = (alpha != 0 && alpha != 31) || fmt_alpha;
             if (translucent != (pass == 1)) continue;
-            const uint32_t *tex = texturing ? texture(&map, f->vram, p->teximage, p->pltt) : NULL;
+            const uint32_t *tex = s_textures[i];
             V v[4], clipped[8];
             for (int k = 0; k < p->count; k++) {
                 const GxVertex *gv = &frame->vertices[p->first + k];
@@ -202,8 +282,9 @@ void soft3d_render(const Gx3dFrame *frame, const FrameSnapshot *f, uint32_t *out
                 c->w = 1.0f / w;
             }
             for (int k = 1; k + 1 < n; k++) {
-                raster_triangle(&clipped[0], &clipped[k], &clipped[k + 1], p, tex, out, pass == 1);
+                raster_triangle(&clipped[0], &clipped[k], &clipped[k + 1], p, tex, out, pass == 1, first, end);
             }
         }
     }
 }
+#endif
