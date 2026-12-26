@@ -15,5 +15,5 @@ cd test
 grep -v 'exit_abort_and_flush' game.rsp >test.rsp
 gcc -m32 -no-pie -fno-pie -static -O2 -g -fno-strict-aliasing -ffunction-sections -fdata-sections \
     -I../port/video -Wl,--defsym=SDK_IRQ_STACKSIZE=0x1000,--gc-sections \
-    ../port/runtime.c ../port/video/*.c ../port/test.c pointers.S @test.rsp -lm -o game
+    ../port/runtime.c ../port/video/*.c ../port/sound.c ../port/test.c pointers.S @test.rsp -lm -o game
 ./game "$rom" 4800

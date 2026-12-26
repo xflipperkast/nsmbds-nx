@@ -5,12 +5,16 @@ hooks = dict.fromkeys('''
 InitTickAlarmThreadThenSetHandler InitTouchAndClearSourcePointers UpdateSleep PM_Init OS_InitTick
 OS_InitIrqTable OS_WakeupThread OS_UnlockMutex OS_LockMutex MI_StopDma MI_WaitDma
 CARD_Init CARD_LockBackup CARD_UnlockBackup InitConnectionState AdvanceConnection
-WriteOwnRecordAndExchangeBytes InitSoundHeapAndCapture UpdateSoundRequest StartSound
+WriteOwnRecordAndExchangeBytes InitPXI CreateCaptureThreadAndStartEffect
 G3X_ClearFifo G3X_InitMtxStack G3X_ResetMtxStack
 '''.split(),'')
 hooks.update({
     'GetHeapBlockSizeWrapper':'',
-    'SetCaptureOutputEffectUnguarded':'', 'PushCommand_impl':'', 'SND_FlushCommand':'return 1;',
+    'SetCaptureOutputEffectUnguarded':'',
+    'PXI_SendWordByFifo':'''extern unsigned host(unsigned,unsigned,unsigned,unsigned);
+    if(fifotag!=7)return -1;
+    if(data)host(7,data,0,0);
+    return 0;''',
     'StartThreadOrRunDirectly':'threadFunction(threadArgument); return 1;',
     'UpdateTouchRecords':'''SetTouchRecordFromBytes(0,nx_touch>>16,nx_touch>>8,nx_touch);
     gTouchRecordIndex=0;''',
@@ -40,8 +44,6 @@ hooks.update({
     'MI_DmaCopy32Async':'nx_copy(src,dest,size); if(callback)callback(arg);',
     'MI_SendGXCommandAsync':'nx_fifo(src,commandLength); if(callback)callback(arg);',
     'MI_SendGXCommandAsyncFast':'nx_fifo(src,commandLength); if(callback)callback(arg);',
-    'LoadSoundGroupUnlessCurrent':'return 1;',
-    'LoadSeqAndSaveHeapState':'return 1;',
 })
 pattern = re.compile(r'^((?:void|u32|s32|u64|BOOL|u8|u16) ('+'|'.join(hooks)+r')\([^;{}]*\) \{).*?^}',re.M|re.S)
 prefix = '''

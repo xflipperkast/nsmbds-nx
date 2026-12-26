@@ -9,6 +9,7 @@
 #include <unistd.h>
 #include <errno.h>
 #include "port.h"
+#include "sound.h"
 
 extern const u32 game_image[];
 extern const u8 game_end[];
@@ -27,6 +28,80 @@ static int count;
 
 static void trace(const char *msg,u32 value){
     if(logfile){fprintf(logfile,"%u  %s  %08x\n",frames,msg,value);fflush(logfile);}
+}
+
+// Keep playback on the game thread so sound bank unloads cannot race the mixer.
+// audout owns each page until it returns the corresponding buffer.
+enum { AUDIO_PAGES=3, PAGE_BYTES=4096, SAMPLES=48000/60 };
+static AudioOutBuffer sound_pages[AUDIO_PAGES];
+static unsigned allocated_pages;
+static bool audio_ready;
+
+static void audio_close(void){
+    if(!audio_ready)return;
+    audoutStopAudioOut();
+    audoutExit();
+    free(sound_pages[0].buffer);
+    audio_ready=false;
+}
+
+static void audio_open(void){
+    Result rc=audoutInitialize();
+    if(R_FAILED(rc)){trace("audout init failed",rc);return;}
+    if(audoutGetChannelCount()!=2 || audoutGetPcmFormat()!=PcmFormat_Int16 || audoutGetSampleRate()!=48000){
+        trace("unsupported audio format",audoutGetSampleRate());
+        audoutExit();
+        return;
+    }
+    u8 *pages=memalign(PAGE_BYTES,AUDIO_PAGES*PAGE_BYTES);
+    if(!pages){trace("no audio memory",0);audoutExit();return;}
+    for(unsigned i=0;i<AUDIO_PAGES;i++){
+        sound_pages[i]=(AudioOutBuffer){.buffer=pages+i*PAGE_BYTES,.buffer_size=PAGE_BYTES,
+                                        .data_size=SAMPLES*2*sizeof(s16)};
+    }
+    audio_ready=true;
+    rc=audoutStartAudioOut();
+    if(R_FAILED(rc)){trace("audout start failed",rc);audio_close();return;}
+    // Prime the queue with one frame of silence to absorb presentation jitter.
+    memset(pages,0,PAGE_BYTES);
+    armDCacheFlush(pages,PAGE_BYTES);
+    rc=audoutAppendAudioOutBuffer(&sound_pages[0]);
+    if(R_FAILED(rc)){trace("audout prime failed",rc);audio_close();return;}
+    allocated_pages=1;
+    trace("stereo audio started",audoutGetSampleRate());
+}
+
+static AudioOutBuffer *audio_acquire(void){
+    if(!audio_ready)return NULL;
+    if(allocated_pages<AUDIO_PAGES)return &sound_pages[allocated_pages++];
+    AudioOutBuffer *done=NULL;
+    u32 count=0;
+    Result rc=audoutGetReleasedAudioOutBuffer(&done,&count);
+    if(R_FAILED(rc)){trace("audout release failed",rc);audio_close();return NULL;}
+    if(!count){
+        // Bound the wait if playback is suspended or the game runs ahead.
+        rc=audoutWaitPlayFinish(&done,&count,12000000);
+        if(R_FAILED(rc)||!count)return NULL;
+    }
+    return done;
+}
+
+static void audio_frame(void){
+    static s16 discard[SAMPLES*2];
+    static bool logged;
+    AudioOutBuffer *page=audio_acquire();
+    // Keep sequence clocks and command completion working even without a device.
+    s16 *pcm=page?page->buffer:discard;
+    sound_mix(pcm,SAMPLES,48000);
+    if(!page)return;
+    bool signal=false;
+    if(!logged){
+        for(unsigned i=0;i<SAMPLES*2;i++)if(pcm[i]){signal=true;break;}
+    }
+    armDCacheFlush(pcm,page->data_size);
+    Result rc=audoutAppendAudioOutBuffer(page);
+    if(R_FAILED(rc)){trace("audout submit failed",rc);audio_close();return;}
+    if(signal){trace("first nonzero audio submitted",frames);logged=true;}
 }
 // The Switch runs both halves directly. The ILP32 side needs its own stack
 // and fixed virtual addresses. Map only memory allocated by this process.
@@ -122,6 +197,7 @@ static u32 service(u32 event,u32 a,u32 b,u32 c){
         frames++;
         if(frames==1||!(frames%600))trace("frame",IO32(0));
         u32 keys=input(p);
+        audio_frame();
         display_frame(video_frame(),layout);
         return keys;
     case 2:trace(p,b);break;
@@ -140,7 +216,9 @@ static u32 service(u32 event,u32 a,u32 b,u32 c){
         if(f)fclose(f);
         if(!ok){strcpy(error,"Cannot read save. Expected 8192 bytes.");longjmp(quit,1);}
         break;
-    }}
+    }
+    case 7:sound_commands(a);break;
+    }
     return 0;
 }
 int main(int argc,char **argv){
@@ -159,7 +237,9 @@ int main(int argc,char **argv){
             *(uintptr_t*)(uintptr_t)game_image[1]=(uintptr_t)service;
             gx3d_init();
             display_open();
+            audio_open();
             if(!setjmp(quit))enter_game(game_image[0]);
+            audio_close();
             display_close();
         }
     }
@@ -171,7 +251,7 @@ int main(int argc,char **argv){
     if(error[0]){
         trace(error,0);
         consoleInit(NULL);
-        printf("\n  NSMBDS_NX   /   0.1.0\n\n  %s\n\n  Press + to exit.\n",error);
+        printf("\n  NSMBDS_NX   /   0.1.1\n\n  %s\n\n  Press + to exit.\n",error);
         while(appletMainLoop()){padUpdate(&pad);if(padGetButtonsDown(&pad)&HidNpadButton_Plus)break;consoleUpdate(NULL);}
         consoleExit(NULL);
     }

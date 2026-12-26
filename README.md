@@ -1,6 +1,6 @@
 # NSMBDS_NX
 
-Experimental native Nintendo Switch port. The first build targets single-player testing. The game code compiles to AArch64 from the [matching decompilation](decomp/README.md). The Switch host uses libnx and deko3d. There is no DS CPU emulator.
+Experimental native Nintendo Switch port for single-player testing. The game code compiles to AArch64 from the [matching decompilation](decomp/README.md). The Switch host uses libnx and deko3d. There is no DS CPU emulator.
 
 ## Hardware test
 
@@ -28,8 +28,10 @@ Hold **R** while launching a game to open full-memory hbmenu. Launch **NSMBDS_NX
 
 The port writes `nsmb.sav` (8 KiB), a previous-save backup `nsmb.bak`, and `NSMBDS_NX.log` beside the NRO. If the game stops, keep the log before relaunching. Include the last screen you saw and any Switch error code in the test report.
 
+Version 0.1.1 adds stereo sound from the external ROM. When updating from 0.1.0, replace only the NRO and relaunch the game. Check for music on the title screen and sound effects when moving the menu cursor or jumping. If the game stays silent, exit with **Plus and Minus** and check the log for `stereo audio started`, `first nonzero audio submitted` or an `audout` error.
+
 ## Status
 
-A native 32-bit Linux smoke test reached World 1-1, collected coins, lost a life and returned to the map. Switch hardware, save persistence on SD, later levels and minigames still need testing. Audio and wireless play are disabled. The intro has rendering errors. The current graphics path rasterizes the game in software at DS resolution and uses deko3d for screen composition and presentation.
+The original Switch build reached the game selection menu on hardware. A native 32-bit Linux smoke test reached World 1-1, collected coins, lost a life and returned to the map. It also checked for audio output during the menus and gameplay. Speaker playback, save persistence across launches, later levels and minigames still need testing on Switch. Wireless play and DS sound capture effects are disabled. The intro has rendering errors. The current graphics path rasterizes the game in software at DS resolution and uses deko3d for screen composition and presentation.
 
 See [port build notes](port/README.md) for the Switch build. The separate [DS build instructions](decomp/INSTALL.md) reproduce the original DS binary.
