@@ -1088,6 +1088,20 @@ static void run_command(const SNDCommand *cmd) {
     }
 }
 
+void sound_reset(void) {
+    // Drop every pointer into the old game heap before switching play modes.
+    s_shared = NULL;
+    s_locked_channels = 0;
+    s_frame_accum = 0;
+    s_master_volume = 127;
+    s_surround_decay = 0;
+    memset(s_ch, 0, sizeof s_ch);
+    memset(s_tracks, 0, sizeof s_tracks);
+    memset(s_players, 0, sizeof s_players);
+    for (int p = 0; p < PLAYERS; p++) memset(s_players[p].tracks, -1, sizeof(s_players[p].tracks));
+    for (int i = 0; i < CHANNELS; i++) s_ch[i].track = -1;
+}
+
 void sound_commands(u32 data) {
     if (data == 0) {
         return; // "process the commands now": they already are
@@ -1096,8 +1110,7 @@ void sound_commands(u32 data) {
     if (!inited) {
         inited = true;
         init_tables();
-        for (int p = 0; p < PLAYERS; p++) memset(s_players[p].tracks, -1, sizeof(s_players[p].tracks));
-        for (int i = 0; i < CHANNELS; i++) s_ch[i].track = -1;
+        sound_reset();
     }
     for (const SNDCommand *cmd = (const SNDCommand *) (uintptr_t) data; cmd; cmd = (const SNDCommand *)(uintptr_t)cmd->mNext) {
         run_command(cmd);

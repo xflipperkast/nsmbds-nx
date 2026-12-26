@@ -19,6 +19,7 @@ extern u32 *video_frame(void);
 extern void display_open(void),display_frame(const void*,int),display_close(void);
 static PadState pad;
 static jmp_buf quit;
+static u32 startup;
 static unsigned frames;
 static int layout;
 static char error[200];
@@ -211,16 +212,35 @@ static u32 service(u32 event,u32 a,u32 b,u32 c){
     case 6:{
         FILE *f=fopen("nsmb.sav","rb");
         if(!f&&errno==ENOENT)f=fopen("nsmb.bak","rb");
-        if(!f&&errno==ENOENT)break;
+        if(!f&&errno==ENOENT)return startup;
         bool ok=f&&fread(p,1,b,f)==b&&fgetc(f)==EOF&&!ferror(f);
         if(f)fclose(f);
         if(!ok){strcpy(error,"Cannot read save. Expected 8192 bytes.");longjmp(quit,1);}
-        break;
+        return startup;
     }
     case 7:sound_commands(a);break;
+    case 8:
+        trace("switch mode",a);
+        startup=a;
+        longjmp(quit,2);
     }
     return 0;
 }
+// The original game reboots between the two independent main loops. Restore
+// the native data image from the NRO on the host stack. Keep SD and ROM intact.
+static void restart_game(void){
+    sound_reset();
+    uintptr_t data=game_image[1];
+    size_t text=data-0x90000000;
+    size_t len=(uintptr_t)game_end-(uintptr_t)game_image-text;
+    memcpy((void*)data,(const u8*)game_image+text,len);
+    memset((void*)(data+len),0,game_image[2]-data-len);
+    for(int i=0;i<count;i++){
+        uintptr_t addr=regions[i].address;
+        if(addr<0x90000000 || addr==0x93800000)memset((void*)addr,0,regions[i].size);
+    }
+}
+
 int main(int argc,char **argv){
     char path[1024]="sdmc:/switch/NSMBDS_NX";
     if(argc&&argv[0]&&strrchr(argv[0],'/')&&strlen(argv[0])<sizeof path){
@@ -234,11 +254,15 @@ int main(int argc,char **argv){
     else {
         logfile=fopen("NSMBDS_NX.log","w");
         if(load()){
-            *(uintptr_t*)(uintptr_t)game_image[1]=(uintptr_t)service;
-            gx3d_init();
             display_open();
             audio_open();
-            if(!setjmp(quit))enter_game(game_image[0]);
+            int reason=setjmp(quit);
+            if(reason!=1){
+                if(reason==2)restart_game();
+                *(uintptr_t*)(uintptr_t)game_image[1]=(uintptr_t)service;
+                gx3d_init();
+                enter_game(game_image[0]);
+            }
             audio_close();
             display_close();
         }
@@ -251,7 +275,7 @@ int main(int argc,char **argv){
     if(error[0]){
         trace(error,0);
         consoleInit(NULL);
-        printf("\n  NSMBDS_NX   /   0.1.1\n\n  %s\n\n  Press + to exit.\n",error);
+        printf("\n  NSMBDS_NX   /   0.1.2\n\n  %s\n\n  Press + to exit.\n",error);
         while(appletMainLoop()){padUpdate(&pad);if(padGetButtonsDown(&pad)&HidNpadButton_Plus)break;consoleUpdate(NULL);}
         consoleExit(NULL);
     }

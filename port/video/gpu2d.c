@@ -82,7 +82,12 @@ void vram_map_build(VramMap *m, const uint8_t vramcnt[10]) {
         case VRAM_H:
             switch (mst & 3) {
             case 0: map_pages(m, VR_LCDC, lcdc_offset[bank], bank, size); break;
-            case 1: map_pages(m, VR_BG_B, 0, bank, size); break;
+            case 1:
+                // Bank H also appears at 0x06210000. The world map uses
+                // this window for tiles and the lower one for screen maps.
+                map_pages(m, VR_BG_B, 0, bank, size);
+                map_pages(m, VR_BG_B, 0x10000, bank, size);
+                break;
             case 2: map_pages(m, VR_BGEXT_B, 0, bank, size); break;
             }
             break;
@@ -102,6 +107,12 @@ const uint8_t *vram_ptr(const VramMap *m, const uint8_t *vram, int region, uint3
     uint32_t page = offset / PAGE;
     if (page >= 48 || m->page[region][page] < 0) {
         return NULL;
+    }
+    // The native game writes BG/OBJ data through its logical addresses.
+    // Rendering completes before it resumes, so these buffers are stable.
+    if (region <= VR_OBJ_B) {
+        static const uintptr_t base[] = {0x86000000u,0x86400000u,0x86200000u,0x86600000u};
+        return (const uint8_t *)(base[region] + offset);
     }
     return vram + m->page[region][page] + (offset % PAGE);
 }
@@ -820,9 +831,16 @@ static void render_engine_line(const Engine *e, int y, const uint32_t *layer3d, 
             uint32_t a = line.obj_alpha[x] == 0xfe ? eva : line.obj_alpha[x] + 1;
             uint32_t b = line.obj_alpha[x] == 0xfe ? evb : 16 - (line.obj_alpha[x] + 1);
             c = blend(color[0], color[1], a, b);
-        } else if (top[0] == 0 && bg0_3d && alpha3d < 31 && second) {
-            // Translucent 3D pixels blend with the layer below using their own alpha.
-            c = blend(color[0], color[1], (alpha3d + 1) / 2, 16 - (alpha3d + 1) / 2);
+        } else if (top[0] == 0 && bg0_3d && second && (alpha3d < 31 || effect == 1)) {
+            // 3D uses its own alpha even with BLDALPHA set to 16:16.
+            // Full-opacity pixels completely replace the background.
+            if (alpha3d < 31) {
+                uint32_t a = alpha3d + 1;
+                for (int s = 0; s < 24; s += 8) {
+                    uint32_t v = (((color[0] >> s) & 255) * a + ((color[1] >> s) & 255) * (32 - a)) >> 5;
+                    c = (c & ~(255u << s)) | (v << s);
+                }
+            }
         } else if (effects && first) {
             if (effect == 1 && second) {
                 c = blend(color[0], color[1], eva, evb);

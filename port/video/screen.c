@@ -18,13 +18,6 @@ uint32_t *video_frame(void){
     memcpy(frame.oam,(void*)0x87000000,sizeof frame.oam);
     memcpy(frame.vramcnt,frame.io+0x240,10);
     memcpy(frame.vram,g_vram_banks,sizeof frame.vram);
-    VramMap map;
-    vram_map_build(&map,frame.vramcnt);
-    static const uintptr_t base[]={0x86000000u,0x86400000u,0x86200000u,0x86600000u};
-    for(int r=0;r<4;r++)for(int p=0;p<48;p++){
-        int off=map.page[r][p];
-        if(off>=0)memcpy(frame.vram+off,(void*)(base[r]+p*0x4000),0x4000);
-    }
     const Gx3dFrame *g=gx3d_displayed();
     soft3d_render(g,&frame,layer);
     gpu2d_render(&frame,layer,screens[0],screens[1],0);

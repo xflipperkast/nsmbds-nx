@@ -42,6 +42,10 @@ void nx_frame(void){
     nx_ticks+=8753;
     if(nx_irq)nx_irq(0);
 }
+void nx_restart(u32 startup){
+    if(dirty)host(3,(u32)save,sizeof save,0);
+    host(8,startup,0,0);
+}
 void nx_gx(u32 addr,u32 data){host(4,addr,data,0);}
 void nx_fifo(const void *src,u32 len){host(5,(u32)src,len,0);}
 void nx_copy(const void *src,void *dst,u32 n){
@@ -172,7 +176,8 @@ static void archives(void){
 void game_start(void){
     archives();
     memset(save,255,sizeof save);
-    host(6,(u32)save,sizeof save,0);
+    // OSSystemWork reset parameter selects the main or minigame entry point.
+    *(u32*)0x827ffc20u=host(6,(u32)save,sizeof save,0);
     REG(uint16_t,0x130)=1023;
     REG(u32,0x600)=0x06000000;
 #ifdef __aarch64__
