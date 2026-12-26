@@ -43,7 +43,13 @@ int bg(int n){
         bool basic=mode==1||mode==2,bitmap=!basic && (c&128)!=0;
         int w=bitmap?(size==0?128:size==1?256:512):128<<size;
         int h=bitmap?(size==0?128:size==3?512:256):w;
+        int terrain=engine==0 && n==2 && mode==5 && !bitmap && w==512?word(0x2610):0;
+        if(terrain!=0)w=1024;
         if((c&8192)==0 && (uint(sx)>=uint(w)||uint(sy)>=uint(h)))return -1;
+        // BG3 screen 8 has a castle at x=0..255 in its lower half.
+        // Outside the first 512 pixels repeat only the hills at x=256..511.
+        if(engine==0 && n==3 && w==512 && (sy&256)!=0 && uint(sx)>=512u && word(0x2614)!=0)
+            sx|=256;
         sx&=w-1;sy&=h-1;
         if(bitmap){
             int base=((c>>8)&31)*16384,index=sy*w+sx;
@@ -56,7 +62,7 @@ int bg(int n){
             int t=byteAt(region,chars+tile*64+(sy&7)*8+(sx&7));
             return t==0?-1:rgb(halfword(pal+t*2));
         }
-        entry=v16(region,map+cell*2);
+        entry=terrain!=0?halfword(terrain+cell*2):v16(region,map+cell*2);
     }
     int tx=(sx&7)^((entry&1024)!=0?7:0),ty=(sy&7)^((entry&2048)!=0?7:0);
     int index=(entry&1023)*64+ty*8+tx;
@@ -68,7 +74,7 @@ int bg(int n){
 }
 int obj(int i,out int priority,out int alpha,out bool window){
     int a=0x1900+engine*1024+i*8;
-    int a0=halfword(a),a1=halfword(a+2),a2=halfword(a+4),info=word(0x5100+engine*512+i*4);
+    int a0=halfword(a),a1=halfword(a+2),a2=halfword(a+4),info=word(0x6600+engine*512+i*4);
     int w=info&255,h=(info>>8)&255;
     int ox=info>>16,dy=(y-a0)&255,dx=x-ox;
     bool affine=(a0&256)!=0;
@@ -123,6 +129,7 @@ void main(){
     int offset=y*width+u+(engine==0?0:mainWidth*384);
     dc=word(io);pal=0x1100+engine*1024;
     int display=(dc>>16)&3;
+    int layerAlpha=255;
     int lower=rgb(halfword(pal)),upper=0;
     bool poly=engine==0 && word(0x260c)!=0;
     if(display!=1 || (dc&128)!=0){
@@ -131,7 +138,7 @@ void main(){
         int sprite=-1,best=4,alpha=-1;
         bool objectWindow=false;
         if((dc&4096)!=0){
-            int bin=0x3000+((engine*12+y/16)*22+u/16)*16;
+            int bin=0x3000+((engine*12+y/16)*36+u/16)*16;
             for(int j=0;j<4;j++){
                 uint mask=mem[(bin>>2)+j];
                 while(mask!=0u){
@@ -163,6 +170,8 @@ void main(){
             else if(k<key.y){key.yz=ivec2(k,key.y);col.yz=ivec2(t,col.y);id.yz=ivec2(i,id.y);}
             else{key.z=k;col.z=t;id.z=i;}
         }
+        // Preserve the original portrait and counter silhouette for the HUD.
+        if(engine!=0 && y<32 && x>=170)layerAlpha=id.x==4?255:0;
         int blend=reg(80),effect=(mask&32)!=0 && (blend&(1<<id.x))!=0?(blend>>6)&3:0;
         int eva=min(16,reg(82)&31),evb=min(16,(reg(82)>>8)&31),evy=min(16,reg(84)&31);
         bool semi=id.x==4 && alpha>=0;
@@ -183,5 +192,5 @@ void main(){
         int m=reg(108);
         if((m>>14)==1||(m>>14)==2)lower=fade(lower,(m>>14)==1?2:3,min(16,m&31));
     }else pixels[offset+mainWidth*192]=uint(upper);
-    pixels[offset]=uint(lower)|0xff000000u;
+    pixels[offset]=uint(lower)|(uint(layerAlpha)<<24);
 }

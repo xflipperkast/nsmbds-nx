@@ -23,7 +23,9 @@ static const struct { const char *key,*name; int min,max,step; } rows[]={
 int option[OPTION_COUNT]={4,0,0,0,0,1,0,1,100,100,100,0,1,0,1,1};
 int fps,selection;
 bool menu,course_active;
-bool fullscreen_course(void){return course_active && option[WIDE];}
+int versus_mode,split_eye;
+uint32_t split_marker;
+bool fullscreen_course(void){return course_active && !versus_mode && option[WIDE];}
 static const char file[]="NSMBDS_NX.ini";
 void settings_load(void){
     FILE *f=fopen(file,"r");
@@ -50,6 +52,7 @@ void settings_change(int d){
     option[i]=v>rows[i].max?rows[i].min:v<rows[i].min?rows[i].max:v;
 }
 Screen screen_bounds(int i){
+    if(course_active && versus_mode==1 && i)return (Screen){0};
     if(fullscreen_course())return i?(Screen){0}:(Screen){0,0,1280,720};
     i^=option[SWAP];
     int layout=option[LAYOUT];

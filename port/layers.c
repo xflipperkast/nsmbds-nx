@@ -9,15 +9,18 @@ typedef struct {
     uint16_t line1[256];
     int32_t line3[192];
     uint32_t width,scroll1,scroll3,poly;
-    uint8_t pad[240];
+    uint32_t terrain,castle_bg;
+    uint8_t pad[232];
     VramMap pages;
     uint8_t reserved[0x900-sizeof(VramMap)];
-    uint32_t sprites[2][12][22][4];
+    uint32_t sprites[2][12][(SPLIT_WIDTH+15)/16][4];
     uint32_t info[2][128];
 } LayerInput;
-_Static_assert(__builtin_offsetof(LayerInput,info)==0x5100,"sprite offset");
+_Static_assert(__builtin_offsetof(LayerInput,info)==0x6600,"sprite offset");
+_Static_assert(__builtin_offsetof(LayerInput,terrain)==0x2610,"terrain offset");
+_Static_assert(__builtin_offsetof(LayerInput,castle_bg)==0x2614,"castle background offset");
 _Static_assert(__builtin_offsetof(LayerInput,pages)==0x2700,"page offset");
-static void bins(LayerInput *in,int e,LayerBounds *b){
+static void bins(LayerInput *in,int e,LayerBounds *b,const int16_t *sprite_x){
     static const int w[12]={8,16,32,64,16,32,32,64,8,8,16,32};
     static const int h[12]={8,16,32,64,8,8,16,32,16,32,32,64};
     int width=e?256:in->width,margin=(width-256)/2;
@@ -28,8 +31,10 @@ static void bins(LayerInput *in,int e,LayerBounds *b){
         if(shape>=12 || (a&768)==512)continue;
         int scale=(a&768)==768?2:1;
         int x=(int)(c&255)-(int)(c&256),y=a&255;
+        // A world sprite at x=300 otherwise decodes as x=-212.
+        if(margin && (sprite_x[i]&511)==(c&511))x=sprite_x[i];
         int bw=w[shape]*scale,bh=h[shape]*scale;
-        if(x>=256 || x+bw<=0)continue;
+        if(x>=256+margin || x+bw<=-margin)continue;
         in->info[e][i]=w[shape]|(h[shape]<<8)|((unsigned)x<<16);
         int l=x+margin,r=l+bw;
         if(l<0)l=0;
@@ -55,17 +60,23 @@ void upload_layers(const FrameSnapshot *f,void *dst,LayerBounds *b){
     memcpy(in.line3,f->line3,sizeof f->line3);
     in.scroll1=f->scroll1;
     in.scroll3=f->scroll3;
+    in.castle_bg=f->castle_bg;
     in.width=batch.width;
     in.poly=gpu_frame;
     bool full=(in.io[1]&224) || ((in.io[80]&129)==129);
     for(int i=1;i<4;i++)if((in.io[1]&(1<<i)) && (in.io[8+i*2]&3)<(in.io[8]&3))full=true;
     b->black=gpu_frame && !(in.io[1]&14) && !(in.palette[0]|in.palette[1]);
     for(int j=0;j<12;j++){b->left[j]=full?0:in.width;b->right[j]=full?in.width:0;}
-    bins(&in,0,b);
-    bins(&in,1,b);
+    bins(&in,0,b,f->sprite_x);
+    bins(&in,1,b,NULL);
     VramMap map;
     vram_map_build(&map,f->vramcnt);
-    unsigned offset=0x6000;
+    unsigned offset=sizeof in;
+    if(in.width==SPLIT_WIDTH && split_tiles){
+        in.terrain=offset;
+        memcpy((uint8_t*)dst+offset,split_tiles,SPLIT_TILES*sizeof *split_tiles);
+        offset+=SPLIT_TILES*sizeof *split_tiles;
+    }
     for(int r=0;r<VR_REGION_COUNT;r++)for(int p=0;p<48;p++){
         in.pages.page[r][p]=-1;
         if(r==VR_TEX || r==VR_TEXPAL)continue;

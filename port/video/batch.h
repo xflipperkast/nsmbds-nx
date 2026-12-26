@@ -1,5 +1,6 @@
 #pragma once
 #include "gx.h"
+#include "../arena.h"
 
 enum { PIXELS=256*192, MAX_TEXELS=2048*1024 };
 typedef struct {
@@ -17,5 +18,7 @@ typedef struct {
 extern GpuBatch batch;
 extern bool gpu_enabled, gpu_frame;
 extern bool wide_course;
+extern bool split_course;
+extern const uint16_t *split_tiles;
 void video_lines(unsigned course,const uint32_t *scroll);
 bool batch_prepare(const Gx3dFrame *g, bool top, uint16_t brightness);

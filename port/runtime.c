@@ -1,5 +1,6 @@
 // Native ILP32 game services. This file is linked with the original game, never libnx.
 #include <stdint.h>
+#include "arena.h"
 typedef uint8_t u8;
 typedef uint32_t u32;
 typedef uint64_t u64;
@@ -34,15 +35,39 @@ int nx_save(u32 src,u32 dst,u32 len,u32 type){
     else return 0;
     return 1;
 }
-u32 nx_course;
-static u32 scroll[2];
+u32 nx_course,nx_wide,nx_second,nx_match;
+u32 nx_margin;
+int nx_pair(void){return host(10,0,0,0);}
+void nx_marker(int x,int y){host(12,(u32)x,(u32)y,0);}
+extern int gCurrentSlot,gLinkSessionKind;
+int nx_search(u32 lan,u32 luigi,u32 cancel){
+    int result=host(9,lan,luigi,cancel);
+    if(result>0)nx_match=lan?2:1;
+    return result;
+}
+uint16_t nx_split_tiles[SPLIT_TILES];
+int16_t nx_sprite_x[128];
+u32 nx_castle_bg[2];
+static u32 scroll[5];
 void nx_lines(const void *bg1,const void *bg3){
     scroll[0]=(u32)bg1;
     scroll[1]=(u32)bg3;
 }
 void nx_frame(void){
+    if(nx_match && !gLinkSessionKind){
+        nx_match=0;
+        host(9,0,0,1);
+    }
     if(dirty && host(3,(u32)save,sizeof save,0))dirty=0;
+    scroll[2]=nx_course && nx_match==1?(u32)nx_split_tiles:0;
+    scroll[3]=nx_course && nx_wide?(u32)nx_sprite_x:0;
+    scroll[4]=nx_course && (u32)gCurrentSlot<2 && nx_castle_bg[gCurrentSlot];
     nx_keys=host(1,(u32)&nx_touch,nx_course,(u32)scroll);
+    nx_wide=(nx_keys>>16)&1;
+    nx_margin=nx_wide?(nx_match==1?SPLIT_MARGIN:43):0;
+    nx_second=nx_keys>>20;
+    if(nx_course && nx_match==1)gCurrentSlot=(nx_keys>>17)&1;
+    nx_keys&=4095;
     nx_lines(0,0);
     REG(uint16_t,0x130)=~nx_keys&1023;
     *(volatile uint16_t*)0x827fffa8u=(~(nx_keys>>10)&3)|0x40;

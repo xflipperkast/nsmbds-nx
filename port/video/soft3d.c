@@ -24,7 +24,7 @@ static const uint32_t *s_textures[GX_MAX_POLYGONS];
 static unsigned offsets[GX_MAX_POLYGONS];
 GpuBatch batch;
 bool gpu_enabled, gpu_frame;
-bool wide_course;
+bool wide_course,split_course;
 
 static const uint32_t *texture(const VramMap *map, const uint8_t *vram, uint32_t teximage, uint32_t pltt) {
     if (!(teximage & (7u << 26))) return NULL;
@@ -188,7 +188,7 @@ void prepare_textures(const Gx3dFrame *frame, const FrameSnapshot *f) {
 bool batch_prepare(const Gx3dFrame *g, bool top, uint16_t brightness) {
     batch.top=top;
     batch.count=9;
-    batch.width=wide_course && top ? 342 : 256;
+    batch.width=wide_course && top ? (split_course?SPLIT_WIDTH:342) : 256;
     batch.used=2*batch.width*192+PIXELS;
     unsigned base[512];
     for(int k=0;k<3;k++){

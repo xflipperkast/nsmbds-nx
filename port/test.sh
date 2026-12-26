@@ -20,7 +20,7 @@ cd test
 grep -v 'exit_abort_and_flush' game.rsp >test.rsp
 gcc -m32 -pthread -no-pie -fno-pie -static -O2 -g -fno-strict-aliasing -ffunction-sections -fdata-sections \
     -I../port/video -Wl,--defsym=SDK_IRQ_STACKSIZE=0x1000,--gc-sections \
-    ../port/runtime.c ../port/video/*.c ../port/sound.c ../port/test.c pointers.S @test.rsp -lm -o game
+    ../port/runtime.c ../port/video/*.c ../port/layers.c ../port/sound.c ../port/versus.c ../port/test.c pointers.S @test.rsp -lm -o game
 ./game "$rom" 4800
 timeout 60 ./game "$rom" 3750 pause
 timeout 60 ./game "$rom" 3300 item
@@ -28,3 +28,14 @@ timeout 45 ./game "$rom" 1200 mini
 NSMB_BATCH_TEST=1 timeout 60 ./game "$rom" 3600
 NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 3600
 NSMB_BATCH_TEST=1 timeout 45 ./game "$rom" 1200 mini
+NSMB_BATCH_TEST=1 timeout 60 ./game "$rom" 6000 split 2>split.log
+for arena in 1 2 3 4; do
+    NSMB_TEST_ARENA=$arena NSMB_BATCH_TEST=1 timeout 60 ./game "$rom" 6000 split 2>"split-$arena.log"
+done
+if [[ ${NSMB_TEST_LAN:-0} == 1 ]]; then
+    timeout 60 ./game "$rom" 6000 join 2>join.log &
+    child=$!
+    timeout 60 ./game "$rom" 6000 host 2>host.log
+    wait "$child"
+    diff <(grep '^state ' host.log) <(grep '^state ' join.log)
+fi

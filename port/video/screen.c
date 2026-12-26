@@ -15,9 +15,14 @@ const uint32_t g_vram_bank_offset[9]={0,0x20000,0x40000,0x60000,0x80000,0x90000,
 const uint32_t g_vram_bank_size[9]={0x20000,0x20000,0x20000,0x20000,0x10000,0x4000,0x4000,0x8000,0x4000};
 uint8_t *g_vram_banks=(uint8_t*)0x86800000u;
 static FrameSnapshot frame;
+const uint16_t *split_tiles;
 void video_lines(unsigned course,const uint32_t *scroll){
+    split_tiles=course?(const uint16_t*)(uintptr_t)scroll[2]:NULL;
+    if(course && scroll[3])memcpy(frame.sprite_x,(const void*)(uintptr_t)scroll[3],sizeof frame.sprite_x);
+    else memset(frame.sprite_x,0,sizeof frame.sprite_x);
     frame.scroll1=course && scroll[0];
     frame.scroll3=course && scroll[1];
+    frame.castle_bg=course && scroll[4];
     if(frame.scroll1)memcpy(frame.line1,(void*)(uintptr_t)scroll[0],sizeof frame.line1);
     if(frame.scroll3)memcpy(frame.line3,(void*)(uintptr_t)scroll[1],sizeof frame.line3);
 }

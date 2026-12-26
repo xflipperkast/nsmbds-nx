@@ -1,6 +1,6 @@
 # NSMBDS_NX
 
-Experimental native Nintendo Switch port for single-player testing. The game code compiles to AArch64 from the [matching decompilation](decomp/README.md). The Switch host uses libnx and deko3d. There is no DS CPU emulator.
+Experimental native Nintendo Switch port for single-player and Mario vs Luigi testing. The game code compiles to AArch64 from the [matching decompilation](decomp/README.md). The Switch host uses libnx and deko3d. There is no DS CPU emulator.
 
 ## Hardware test
 
@@ -32,11 +32,31 @@ The port writes `nsmb.sav` (8 KiB), a previous-save backup `nsmb.bak`, and `NSMB
 
 Version 0.1.1 adds stereo sound from the external ROM. When updating from 0.1.0, replace only the NRO and relaunch the game. Check for music on the title screen and sound effects when moving the menu cursor or jumping. If the game stays silent, exit with **Plus and Minus** and check the log for `stereo audio started`, `first nonzero audio submitted` or an `audout` error.
 
+## Mario vs Luigi
+
+Choose Mario vs Luigi on the title screen. The port uses the original two menu blocks, character selector, rules and courses.
+
+- **Single Switch – Split Screen** opens the Switch controller setup. Pair two controllers with L + R or use SL + SR on each sideways Joy-Con. Player 1 chooses the character and rules. Player 1 is on top and player 2 is below. Each half shows the original stars and lives for both characters, the current player's coin count, the map and the reserve item. The default is three lives. Choosing Endless hides the life icons as in the original game.
+- The game updates both players every tick and alternates cameras, so at 60 FPS each view refreshes 30 times per second. Each 1280×360 half shows a 568×160 view of the course. The top 32 DS rows supply the HUD, so players can briefly leave the view when jumping from high platforms. Split screen caps the 3D scale at 5×. Solo settings are unchanged.
+- **Switch to Switch – LAN** requires the same build and a local ROM on each Switch. Connect both to the same trusted LAN with peer communication enabled. Select Mario on the host and Luigi on the other Switch. Mario chooses the rules. Discovery uses UDP broadcast and gameplay uses TCP, both on port 37219. B cancels a search. Settings and touch are disabled during LAN play. A dropped connection restarts the game.
+
+The Linux test suite checks both split-screen cameras on all five arenas and a rematch on the first. Set `NSMB_TEST_LAN=1` when running `port/test.sh` to also run two native processes and compare their inputs and camera positions. LAN is experimental and needs testing on two physical consoles.
+
 ## Status
+
+Version 0.1.12 keeps the starting castle and repeating hills available together in World 1-1. The deko3d renderer selects the scenery for each pixel so the hills and trees scroll smoothly through both widescreen edges.
+
+Version 0.1.11 restores the original OK button and setting arrows for player one, plus Back on the first course selection. Scrolling sprites retain their full horizontal position in widescreen and split screen, including enemies beyond either edge of the original DS view.
+
+Version 0.1.10 zooms out both split-screen cameras to show the upper platforms and round results. A wider tile buffer keeps the terrain and animated blocks aligned at the edges. Both cameras use the same set of result graphics so the winner banner loads correctly whichever camera is active.
+
+Version 0.1.9 submits terrain, characters and HUD sprites from the same camera together. A respawn fade on one half no longer disables the other player's display.
+
+Version 0.1.7 expands object loading and visibility checks with the widescreen camera. The lives portrait uses the original sprite mask beside the coin count. Star Coins appear beside the timer.
 
 Version 0.1.6 uses deko3d for both DS displays. The Switch build has no software renderer or renderer toggle. In widescreen gameplay the 3D resolution controls polygon detail. The game composites the original 2D artwork separately and draws the reserve item, Star Coins and lives at fixed proportions in Switch screen coordinates. Menus and the world map keep their DS layouts.
 
-Version 0.1.5 adds **Display → Level widescreen**. It expands the level view to 342 × 192 logical pixels, with a matching 3D projection and wider background layers. It keeps both screens available in menus and on the world map. **Level HUD** brings the reserve item, lives and Star Coins onto the main screen. Tap the reserve item or use the binding in **Controller**. Choosing a stick click overrides its normal shortcut during levels. Objects can still pop in at the sides because game logic uses the original DS boundaries.
+Version 0.1.5 adds **Display → Level widescreen**. It expands the level view to 342 × 192 logical pixels, with a matching 3D projection and wider background layers. It keeps both screens available in menus and on the world map. **Level HUD** brings the reserve item, lives and Star Coins onto the main screen. Tap the reserve item or use the binding in **Controller**. Choosing a stick click overrides its normal shortcut during levels.
 
 The renderer uses three presentation buffers and two sets of upload buffers. The game now supplies row-specific scroll positions for backgrounds and resolves 3D world map paths by their individual node names.
 
@@ -46,6 +66,6 @@ Version 0.1.3 corrected pitch slides for tied sound effects, including jumping a
 
 The log records game ticks, presented frames per second, CPU scene preparation and presentation time in microseconds, and the number of frames with 3D polygons per 300 ticks.
 
-The Linux tests reached World 1-1 and Minigames → 1 Player → Snowball Slalom. They exercise the draw data and audio mixer. Shader output, performance and mode changes need Switch testing. Other minigames and later levels remain untested. Wireless play and DS sound capture effects are disabled.
+The Linux tests reached World 1-1 and Minigames → 1 Player → Snowball Slalom. They exercise the draw data and audio mixer. Shader output, performance and mode changes need Switch testing. Other minigames and later levels remain untested. DS Download Play and DS sound capture effects are disabled.
 
 See [port build notes](port/README.md) for the Switch build. The separate [DS build instructions](decomp/INSTALL.md) reproduce the original DS binary.

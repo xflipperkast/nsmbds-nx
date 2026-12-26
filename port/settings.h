@@ -6,6 +6,8 @@ enum { PANEL_W=1280, PANEL_H=720 };
 typedef struct { int x,y,w,h; } Screen;
 extern int option[OPTION_COUNT], fps, selection;
 extern bool menu,course_active;
+extern int versus_mode,split_eye;
+extern uint32_t split_marker;
 extern int page;
 void settings_page(int direction);
 void settings_move(int direction);

@@ -12,6 +12,7 @@
 #include "sound.h"
 #include "batch.h"
 #include "settings.h"
+#include "versus.h"
 
 extern const u32 game_image[];
 extern const u8 game_end[];
@@ -19,7 +20,12 @@ extern void enter_game(uintptr_t entry);
 extern void video_command(u32,u32);
 extern u32 *video_frame(void);
 extern void display_open(void),display_frame(const void*),display_close(void);
-static PadState pad;
+static PadState pad,second;
+static bool sockets;
+static void end_match(void){
+    versus_mode=split_eye=0;
+    if(sockets){versus_close();socketExit();sockets=false;}
+}
 static jmp_buf quit;
 static u32 startup;
 static unsigned frames;
@@ -173,14 +179,38 @@ static bool write_save(const void *p,size_t n){
     }
     return rename("nsmb.tmp","nsmb.sav")==0;
 }
+static u64 held_buttons(PadState *p){
+    u64 raw=padGetButtons(p);
+    u32 style=padGetStyleSet(p);
+    bool left=style==HidNpadStyleTag_NpadJoyLeft;
+    if(!left && style!=HidNpadStyleTag_NpadJoyRight)return raw;
+    static const u64 faces[2][4]={
+        {HidNpadButton_X,HidNpadButton_A,HidNpadButton_Y,HidNpadButton_B},
+        {HidNpadButton_Down,HidNpadButton_Left,HidNpadButton_Right,HidNpadButton_Up}};
+    u64 b=0;
+    if(raw&faces[left][0])b|=HidNpadButton_A;
+    if(raw&faces[left][1])b|=HidNpadButton_B;
+    if(raw&faces[left][2])b|=HidNpadButton_X;
+    if(raw&faces[left][3])b|=HidNpadButton_Y;
+    if(raw&HidNpadButton_AnySL)b|=HidNpadButton_L;
+    if(raw&HidNpadButton_AnySR)b|=HidNpadButton_R;
+    if(raw&(HidNpadButton_Minus|HidNpadButton_Plus))b|=HidNpadButton_Plus;
+    HidAnalogStickState stick=padGetStickPos(p,left?0:1);
+    int x=left?-stick.y:stick.y,y=left?stick.x:-stick.x;
+    if(x>12000)b|=HidNpadButton_Right;
+    if(x<-12000)b|=HidNpadButton_Left;
+    if(y>12000)b|=HidNpadButton_Up;
+    if(y<-12000)b|=HidNpadButton_Down;
+    return b;
+}
+static u64 blocked;
 static u32 input(u32 *touch){
     padUpdate(&pad);
-    u64 b=padGetButtons(&pad);
+    u64 b=held_buttons(&pad);
     if((b&HidNpadButton_Plus)&&(b&HidNpadButton_Minus))longjmp(quit,1);
-    static u64 blocked;
     blocked&=b;
     b&=~blocked;
-    if(last_pixels && (padGetButtonsDown(&pad)&HidNpadButton_ZL)){
+    if(versus_mode<2 && last_pixels && (padGetButtonsDown(&pad)&HidNpadButton_ZL)){
         menu=true;
         while(menu){
             display_frame(last_pixels);
@@ -212,6 +242,11 @@ static u32 input(u32 *touch){
         HidNpadButton_Up|HidNpadButton_StickLUp,HidNpadButton_Down|HidNpadButton_StickLDown,
         HidNpadButton_R,HidNpadButton_L,HidNpadButton_X,HidNpadButton_Y};
     for(int i=0;i<12;i++)if(b&mask[i])keys|=1u<<i;
+    if(versus_mode==1 && course_active){
+        padUpdate(&second);
+        u64 b2=held_buttons(&second);
+        for(int i=0;i<12;i++)if(b2&mask[i])keys|=1u<<(20+i);
+    }
     *touch=0;
     HidTouchScreenState state;
     if(hidGetTouchScreenStates(&state,1)&&state.count){
@@ -250,7 +285,7 @@ static void present_game(void){
     if(timing.late>2*period)timing.late=2*period;
     // Keep input, sound and the game clock running if a display deadline
     // was missed. Always render capture frames and at least every other tick.
-    if(option[SKIP] && timing.late>=period && !timing.skipped && !(IO32(0x64)>>31)){
+    if(versus_mode!=1 && option[SKIP] && timing.late>=period && !timing.skipped && !(IO32(0x64)>>31)){
         gx3d_vblank();
         timing.skipped=true;
     }else{
@@ -300,11 +335,51 @@ static u32 service(u32 event,u32 a,u32 b,u32 c){
         if(frames==1||frames==2||frames==10||frames==60||frames==180||!(frames%600))
             trace("frame",IO32(0));
         u32 keys=input(p);
+        if(versus_mode>=2){
+            *(u32*)p=0;
+            if(!versus_frame(versus_mode==3,&keys)){
+                trace("LAN disconnected",frames);
+                end_match();
+                startup=0;
+                longjmp(quit,2);
+            }
+        }
         audio_frame();
-        wide_course=fullscreen_course() && !(IO32(0x64)>>31);
+        split_course=versus_mode==1 && course_active && !(IO32(0x64)>>31);
+        wide_course=(fullscreen_course() || split_course) && !(IO32(0x64)>>31);
         present_game();
         if(frames==1)trace("presented first frame",gpu_frame);
-        return keys;
+        if(versus_mode==1 && course_active)split_eye^=1;
+        else split_eye=0;
+        return keys | (wide_course<<16) | (split_eye<<17);
+    case 10:{
+        HidLaControllerSupportArg arg;
+        HidLaControllerSupportResultInfo result={0};
+        hidLaCreateControllerSupportArg(&arg);
+        arg.hdr.player_count_min=1;
+        arg.hdr.player_count_max=2;
+        arg.hdr.enable_single_mode=false;
+        Result rc=hidLaShowControllerSupport(&result,&arg);
+        trace("Controller setup",R_FAILED(rc)?rc:result.player_count);
+        padUpdate(&pad);
+        padUpdate(&second);
+        blocked=held_buttons(&pad);
+        timing.last=0;
+        return R_SUCCEEDED(rc) && result.player_count>0;
+    }
+    case 12:split_marker=a<SPLIT_WIDTH && b<192?a|(b<<16):0;break;
+    case 9:{
+        if(c){end_match();return -1;}
+        if(!a){versus_mode=1;return 1;}
+        if(!sockets){
+            if(R_FAILED(socketInitializeDefault()))return -1;
+            sockets=true;
+        }
+        int result=versus_search(b);
+        if(result<0)end_match();
+        if(result>0)versus_mode=2+b;
+        return result;
+    }
     case 2:trace(p,b);break;
     case 3:
         if(!write_save(p,b)){
@@ -352,8 +427,10 @@ int main(int argc,char **argv){
         strcpy(path,argv[0]);
         *strrchr(path,'/')=0;
     }
-    padConfigureInput(1,HidNpadStyleSet_NpadStandard);
+    padConfigureInput(2,HidNpadStyleSet_NpadStandard);
+    hidSetNpadJoyHoldType(HidNpadJoyHoldType_Horizontal);
     padInitializeDefault(&pad);
+    padInitialize(&second,HidNpadIdType_No2);
     hidInitializeTouchScreen();
     if(chdir(path)!=0)strcpy(error,"Could not open the NRO folder.");
     else {
@@ -377,6 +454,7 @@ int main(int argc,char **argv){
                 gx3d_init();
                 enter_game(game_image[0]);
             }
+            end_match();
             audio_close();
             display_close();
             settings_close();
@@ -390,7 +468,7 @@ int main(int argc,char **argv){
     if(error[0]){
         trace(error,0);
         consoleInit(NULL);
-        printf("\n  NSMBDS_NX   /   0.1.6\n\n  %s\n\n  Press + to exit.\n",error);
+        printf("\n  NSMBDS_NX   /   0.1.12\n\n  %s\n\n  Press + to exit.\n",error);
         while(appletMainLoop()){padUpdate(&pad);if(padGetButtonsDown(&pad)&HidNpadButton_Plus)break;consoleUpdate(NULL);}
         consoleExit(NULL);
     }

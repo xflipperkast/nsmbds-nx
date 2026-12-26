@@ -38,7 +38,7 @@ hooks.update({
     'OS_GetTickLo':'return (unsigned)nx_ticks;',
     'OS_TryLockMutex':'return 1;',
     'OS_SleepThread':'nx_frame();',
-    'GetParticipantDownBits':'return participantIndex==0 ? nx_keys : 0;',
+    'GetParticipantDownBits':'extern unsigned nx_second; return participantIndex==0 ? nx_keys : participantIndex==1 ? nx_second : 0;',
     'ConnectionMB_IsMultiBootChild':'return 0;',
     'MI_DmaFill32':'nx_fill(data,dest,size);',
     'MI_DmaFill32Async':'nx_fill(data,dest,size); if(callback)callback(arg);',
@@ -73,6 +73,224 @@ void nx_log(const char*,unsigned);
 #endif
 '''
 def adapt(p,s):
+    if str(p)=='src/main/main_oam_entries.cpp':
+        # Object attributes only hold nine X bits. Retain the actual signed
+        # position through both priority lists until the GPU takes a snapshot.
+        s='''extern "C" unsigned nx_margin;
+extern "C" short nx_sprite_x[128];
+static short nx_pool_x[128];
+static bool nx_sprite_visible(int x,int width,unsigned options){
+    if(!(options&0x80) || !nx_margin)return x>=-width && x<256;
+    int margin=nx_margin;
+    return x+width > -margin && x < 256+margin;
+}
+'''+s
+        s=s.replace('gMainOamRecords[destIndex].mPositionAndFlags =',
+                    'nx_sprite_x[destIndex] = nx_pool_x[sourceIndex];\n            gMainOamRecords[destIndex].mPositionAndFlags =')
+        s=re.sub(r'^( +)gMainEntryPool\[(gMain\w+NextIndex)\] = (\w+);',
+                 r'\1nx_pool_x[\2] = x;\n\g<0>',s,flags=re.M)
+        # Bit 7 is internal to the scrolled path. Menu and counter sprites
+        # must retain their original bounds, even over a widescreen level.
+        start=s.index('void AddMainOamEntriesScrolled(')
+        end=s.index('\n}',start)
+        draw=s[start:end]
+        split=draw.index('    CopyBoundsRect(')
+        draw=draw[:split]+'''    if(nx_margin)optionBits|=0x80;
+    auto emit = [&](s32 anchorColumn) {
+'''+draw[split:]+'''
+    };
+    emit(anchorColumn);
+    // A wrapping course can be narrower than the split view. Render
+    // the same sprite on the opposite edge when that copy is visible.
+    if(nx_margin && gWrapLevel==2 && !(optionBits & 2)){
+        int period=((s64)(gWrapMask+1)*gInverseZoomX+0x800000)>>24;
+        int span=(int)nx_margin+128;
+        if(period>0 && anchorColumn-period>=-span)emit(anchorColumn-period);
+        if(period>0 && anchorColumn+period<256+span)emit(anchorColumn+period);
+    }'''
+        s=s[:start]+draw+s[end:]
+        for width,flags in [('gEntrySizes[sizeIndex].mWidth','optionBits'),
+                            ('entryWidth','optionBits'),('width * 2','singleEntryBits')]:
+            clip='if (x >= -'+width+' && x < 256'
+            assert s.count(clip)==1
+            s=s.replace(clip,'if (nx_sprite_visible(x,'+width+','+flags+')')
+    if p.name=='file_loading.cpp':
+        # A fade may start and finish on different camera ticks. The single
+        # DISPCNT register must follow the visible slot, not the last death.
+        s='extern "C" unsigned nx_match,nx_course;\n'+s
+        end=s.index('\n}',s.index('void ScreenTransition::UpdateTransition() {'))
+        s=s[:end]+'''
+    if(nx_match==1 && nx_course && mMode==SCREEN_TRANSITION_MODE_DRAWN_MODEL){
+        u8 flags=mLevelFlags[currentSlot];
+        if(mScreenFlags[currentSlot] & SCREEN_TRANSITION_FLAG_MAIN_SCREEN){
+            if(flags & 0x40){
+                reg_GX_DISPCNT &= ~0x1f00;
+            }else if((reg_GX_DISPCNT & 0x1f00)==0 && !(flags & 4)){
+                reg_GX_DISPCNT |= gDispcntLayerBits << 8;
+                G2x_SetBlendAlpha_(&reg_G2_BLDCNT,gFadeInBlendPlane1,gFadeInBlendPlane2,
+                                   gFadeInBlendEv1,gFadeInBlendEv2);
+            }
+        }
+        if(!flags && (mScreenFlags[currentSlot] & SCREEN_TRANSITION_FLAG_SUB_SCREEN))
+            G2x_SetBlendBrightness_(&reg_G2S_DB_BLDCNT,63,0);
+    }'''+s[end:]
+    if p.name=='system_init_and_sleep.cpp':
+        # host(1) snapshots geometry, tile scroll and sprites at the IRQ wait.
+        # Commit all three for this camera before switching to the other one.
+        s='extern "C" unsigned nx_match,nx_course;\n'+s
+        s=s.replace('        SuspendUntilIrqCountThenCallback();','''        bool split=nx_match==1 && nx_course;
+        if(split)WriteBgScrollThenBuildAndUploadOam();
+        SuspendUntilIrqCountThenCallback();''')
+        s=s.replace('        WriteBgScrollThenBuildAndUploadOam();','        if(!split)WriteBgScrollThenBuildAndUploadOam();')
+    if str(p)=='src/ov052/settings_screen.cpp':
+        s='extern "C" unsigned nx_match;\n'+s
+        # Native matches skip the DS multiboot handshake. Player one
+        # still owns the original arrows, OK button and course Back button.
+        s=s.replace('IsMultiBootParentActive()', '(nx_match ? gOwnParticipantIndex==0 : IsMultiBootParentActive())')
+        s=s.replace('gLivesLevel = 2;\n            gManualSelection', 'gLivesLevel = nx_match==1 ? 0 : 2;\n            gManualSelection',1)
+    if str(p)=='src/ov010/slot_player.cpp':
+        # Both views share the local participant's win/lose sprite set.
+        # The currently rendered camera can change on the deciding tick.
+        s='extern "C" unsigned nx_match;\n'+s
+        begin=s.index('BOOL SlotPlayer::AdvanceBlockedThenCreateRoundBanner(')
+        s=s[:begin]+s[begin:].replace('if (mOwnerSlot == gCurrentSlot)',
+            'if (mOwnerSlot == (nx_match==1 ? 0 : gCurrentSlot))',1)
+    if p.name=='file_archive_access.cpp':
+        s='extern "C" unsigned nx_match;\n'+s
+        s=s.replace('u32 GetParticipantCount(void) {','u32 GetParticipantCount(void) { if(nx_match)return 2;')
+    if p.name=='tile_map_view_display_layers.cpp':
+        s='extern "C" void nx_marker(int,int);\n'+s
+        s='extern "C" unsigned nx_match,nx_margin;\n'+s.replace('gOwnParticipantIndex','gCurrentSlot')
+        # Refill the visible span for the active camera. Include an extra
+        # column at either edge for unaligned scroll and tile updates.
+        anchor='    AdvanceBg2ScreenFillAndLineScroll(currentSlot);'
+        s=s.replace(anchor,anchor+'''
+    if(nx_match==1 && !gMirrorTransitionState){
+        int pad=(nx_margin+31)&~15;
+        u16 x=(gHorizontalScrolls[currentSlot].mMainScroll>>12)-pad;
+        u16 y=(gVerticalScrolls[currentSlot].mMainScroll>>12)-128;
+        for(int i=0;i<256+2*pad;i+=16)CopyColumnToBg2Screen((x&0xfff0)+i,y&0xfff0,0);
+    }''')
+        s=s.replace('    RefreshQuadGridCells(gCurrentSlot);\n    DrawQuadGrid(gCurrentSlot);','''    // The original cell grid holds 28 columns. Draw in aligned
+    // sections so zoomed views never overflow it or change camera state.
+    int slot=gCurrentSlot;
+    s32 left=gViewLeft[slot],width=gViewWidth[slot];
+    if(nx_match==1 && width>0){
+        Vector *other=&gSlotViewCenterPos[slot^1];
+        int dx=other->x-left-(width>>1);
+        unsigned wrap=gWrapMask+1;
+        if(wrap)dx=((dx+(wrap>>1))&(wrap-1))-(wrap>>1);
+        int dy=-other->y-gViewTop[slot];
+        nx_marker(128+(int)nx_margin+(s64)dx*256/width,(s64)dy*256/width);
+    }
+    s32 pad=(width>>8)*nx_margin;
+    s32 cursor=left-pad,end=left+width+pad;
+    while(cursor<end){
+        s32 next=(cursor&~0xffff)+0x1b0000;
+        if(next>end)next=end;
+        gViewLeft[slot]=cursor;
+        gViewWidth[slot]=next-cursor;
+        RefreshQuadGridCells(slot);
+        DrawQuadGrid(slot);
+        cursor=next;
+    }
+    gViewLeft[slot]=left;
+    gViewWidth[slot]=width;''')
+    if p.name=='tile_map_view_ov000.cpp':
+        # BG3 screen 8 has a one-off castle followed by repeating hills.
+        # Keep both halves resident. The GPU picks the half per pixel, since
+        # the two edges of a wide view can need different halves at once.
+        s='extern "C" unsigned nx_castle_bg[2];\n'+s
+        anchor='mBg3Layers[slotIndex].mScreenIndex = screenIndex;'
+        s=s.replace(anchor,anchor+'\n    nx_castle_bg[slotIndex] = screenIndex == 8;')
+        start=s.index('void TileMapView::RefreshBg3ParallaxAndSwapHalves(')
+        end=s.index('\n}',start)
+        scroll=s[start:s.index('    if (tileMapView->mBg3Layers[slotIndex].mScreenIndex != 8)',start)]
+        scroll=scroll[:scroll.index('    u8 *screenSecondHalf;')]+scroll[scroll.index('    tileMapView = this;'):]
+        s=s[:start]+scroll.rstrip()+s[end:]
+        # A split camera sees both sides of the original 512 px ring at
+        # once. Give the BG2 tiles and their animated quads a second bank.
+        s='extern "C" unsigned short nx_split_tiles[];\n'+s
+        anchor='u16 *TileMapView::GetBg2ScreenEntryPtr(u16 pixelX, u16 pixelY) {'
+        s=s.replace(anchor,'''// The shortest arena wraps after 512 pixels. Its two visible
+// copies must fetch the same animated blocks and pipes.
+static unsigned nx_quad_bank(unsigned x){
+    return nx_match==1 ? (x & (gWrapMask>>12) & 0x200)<<1 : 0;
+}
+'''+anchor+'''
+    if(nx_match==1 && gMirrorTransitionState<4)
+        return nx_split_tiles+((pixelX&0x3f8)>>3)+((pixelY&0x1f8)<<4);''')
+        s=s.replace('gQuadGridCellValues = (u8 *) AcquireHeapBlockInActiveSlots(0x400);',
+                    'gQuadGridCellValues = (u8 *) AcquireHeapBlockInActiveSlots(nx_match==1?0x800:0x400);')
+        s=s.replace('i < 0x400; i++) {\n        gQuadGridCellValues[i]',
+                    'i < (nx_match==1?0x800:0x400); i++) {\n        gQuadGridCellValues[i]')
+        for base in ('cellIndexBase','cellIndex'):
+            anchor='cellIndex = '+base+' + ((pixelX & 0xf0) >> 4);'
+            s=s.replace(anchor,anchor[:-1]+' + nx_quad_bank(pixelX);')
+        s=s.replace('[column & 0x100];','[(column & 0x100) + nx_quad_bank(column)];')
+    if p.name=='tile_map_view_display_layers.cpp':
+        s='extern "C" unsigned nx_castle_bg[2];\n'+s
+        s=s.replace('mBg3HalvesSwapped[i] = 0;', 'mBg3HalvesSwapped[i] = 0; nx_castle_bg[i] = 0;')
+        # The original horizontal swap needed a 4 KiB backup. The vertical
+        # effects for other backgrounds still use their own saved screens.
+        start=s.index(' else if (screenIndex == 8) {',s.index('void TileMapView::LoadBg1AndBg3ScreenData('))
+        end=s.index('\n            }',start)+len('\n            }')
+        s=s[:start]+s[end:]
+    if p.name in ('tile_map_view_ov000.cpp','wireless_connection_stages.cpp'):
+        s='extern "C" unsigned nx_match;\n'+s
+        for sig in ('BOOL TileMapView::TryCompleteHandshake() {','s32 DoesAllHaveSyncBitWrapper(u32 bit) {'):
+            s=s.replace(sig,sig+' if(nx_match)return 1;')
+    if p.name=='text_panel.cpp':
+        for i,label in enumerate(('Single Switch - Split Screen','Switch to Switch - LAN')):
+            anchor='SetCanvasTileRecords(canvas, gTwoSubCanvasTileRecords, 4);'
+            start=s.index('void TextPanel::SetupTwoSubCanvases') if not i else s.index('secondEntryIndex = 1;')
+            s=s[:start]+s[start:].replace(anchor,anchor+'''
+        const char *label="'''+label+'''";
+        u16 *dst=(u16*)canvas->mText.GetTextBuffer();
+        while(*label)*dst++=*label++;
+        *dst=0;''',1)
+    if p.name=='opponent_search_screen.cpp':
+        s='extern "C" int nx_pair(void);\n'+s.replace('mSelectedOpponentKind = pressedIndex;',
+            'if(pressedIndex==0 && !nx_pair())return;\n            mSelectedOpponentKind = pressedIndex;')
+        s='extern "C" int nx_search(unsigned,unsigned,unsigned);\n'+s
+        # Both consoles run the full game. Keep the character-specific
+        # search messages and remove the old Download Play path.
+        start=s.index('    if (mSearchKind == OPPONENT_SEARCH_KIND_UNDECIDED)',s.index('void OpponentSearchScreen::EnterThirdPage'))
+        s=s[:start]+'''    mSearchKind = mSelectedCharacter ? OPPONENT_SEARCH_KIND_FIND_ENTRY : OPPONENT_SEARCH_KIND_MESSAGE_THREAD;
+'''+s[s.index('    messageIndex = gSearchMessageByKind',start):]
+        sig='void OpponentSearchScreen::AdvanceThirdPage() {'
+        start=s.index(sig)+len(sig)
+        s=s[:start]+'''
+    int result=nx_search(mSelectedOpponentKind,mSelectedCharacter,
+                         gParticipantInputBits[0].mPressedBits & 2);
+    if(result<=0){
+        if(result<0)RequestPageAndStartTimer(&gSecondPage,30,1);
+        else mTextPanel.AdvanceCycle();
+        return;
+    }
+    gConnectionLevel=2;
+    gPresentParticipantCount=2;
+    gLinkSessionKind=1;
+    gOwnParticipantIndex=mSelectedOpponentKind ? mSelectedCharacter : 0;
+    gParticipantCharacterIndices[0]=mSelectedOpponentKind ? 0 : mSelectedCharacter;
+    gParticipantCharacterIndices[1]=1-gParticipantCharacterIndices[0];
+    if(mSelectedOpponentKind)gButtonLayouts[0]=0;
+    gButtonLayouts[1]=gButtonLayouts[0];
+    InitMainScreenThreadEntry(0);
+    InitByteExchangeRandomState();
+    ClearSeqIdOverride();
+    RequestObjectAndFadeOut(5,1);
+    StopSeqAndClearRequest(FRAMES_PER_SECOND / 2);
+    mPage.mHandlerFunc=NULL;
+'''+s[s.index('\n}',start):]
+    if p.name in ('reactive_object.cpp','view_bounds_checks.cpp'):
+        # Grow both sides of the entry scan and object lifetime checks in
+        # world units, including zoom, without changing camera constraints.
+        idx='slot' if p.name=='reactive_object.cpp' else 'slotIndex'
+        w='gViewWidth['+idx+']'
+        x='gViewLeft['+idx+']'
+        pad='(('+w+' >> 8)*(int)nx_margin)'
+        s='extern "C" unsigned nx_margin;\n'+s.replace(w,'('+w+'+2*'+pad+')').replace(x,'('+x+'-'+pad+')')
     if str(p)=='src/ov008/world_map.cpp':
         # OS_SPrintf walks the original ARM stack. Format the only game
         # call directly so each road uses its own material on AArch64.

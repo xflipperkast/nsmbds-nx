@@ -4,7 +4,8 @@
 #include "batch.h"
 #include "settings.h"
 #include "layers.h"
-enum { MAX_W=342*8, MAX_H=192*8, TARGET_H=MAX_H+192 };
+enum { SPLIT_SCALE=5, MAX_W=SPLIT_WIDTH*SPLIT_SCALE, MAX_H=192*8, TARGET_H=MAX_H+192 };
+_Static_assert(MAX_W>=342*8,"supersampled solo view must fit");
 static DkMemBlock scene_mem,ui_mem,ui_upload;
 static DkImage scene,ui;
 static DkImageView target,panel;
@@ -24,6 +25,10 @@ static DkSwapchain swap;
 static DkMemBlock fbmem,readback,upload;
 static DkImage fb[3];
 static DkImageView view[3];
+static DkMemBlock pair_mem;
+static DkImage pair_image;
+static DkImageView pair_view;
+static unsigned valid_views;
 static DkMemBlock code, geometry, texels, zmem;
 static DkImage zimage;
 static DkImageView zview;
@@ -110,7 +115,8 @@ static void draw_foreground(unsigned scale){
 }
 static void draw_scene(int slot,bool capture){
     const FrameSnapshot *f=video_snapshot();
-    bool hud=fullscreen_course() && batch.top && batch.width==342 && option[HUD];
+    bool split=split_course && batch.top && batch.width==SPLIT_WIDTH && !capture;
+    bool hud=split || (fullscreen_course() && batch.top && batch.width==342 && option[HUD]);
     bool only3d=capture && (f->io[0x67]&1);
     // Keep the 2D artwork in output space. Only the polygon pass needs
     // supersampling; its premultiplied RGBA resolves over the backdrop.
@@ -118,8 +124,13 @@ static void draw_scene(int slot,bool capture){
     if(hud){
         for(int i=0;i<3;i++){
             GpuVertex v=batch.vertices[6+i];
-            v.s*=1280.f/256;v.t*=128.f/192;
-            v.bright=option[STARS]|(option[LIVES]<<1);
+            v.s*=1280.f/256;v.t*=(split?360.f:720.f)/192;
+            v.bright=split?(0x80000000u|(split_eye<<16)):option[STARS]|(option[LIVES]<<1);
+            if(split){
+                v.format=batch.width;
+                v.attr=SPLIT_TOP;
+                v.kind=split_marker;
+            }
             batch.vertices[batch.count+i]=v;
         }
     }
@@ -135,6 +146,7 @@ static void draw_scene(int slot,bool capture){
     dkCmdBufDispatchCompute(cmd,(batch.width+15)/16,24,2);
     dkCmdBufBarrier(cmd,DkBarrier_Primitives,DkInvalidateFlags_Shader);
     int scale=gpu_frame && !capture?option[SCALE]:1;
+    if(split && scale>SPLIT_SCALE)scale=SPLIT_SCALE;
     DkImageRect main={0,0,0,batch.width*scale,192*scale,1};
     DkImageRect sub={0,MAX_H,0,256,192,1};
     dkCmdBufBindRenderTarget(cmd,&target,&zview);
@@ -203,7 +215,31 @@ static void draw_scene(int slot,bool capture){
     dkCmdBufBarrier(cmd,DkBarrier_Full,DkInvalidateFlags_Image);
     dkCmdBufBindRenderTarget(cmd,&view[slot],NULL);
     viewport((DkImageRect){0,0,0,1280,720,1});
-    if(wide){
+    if(!split)valid_views=0;
+    if(split){
+        // The game updates both players every tick and draws one camera.
+        // Retain the other half independently of the swapchain image.
+        DkImageRect half={0,360*split_eye,0,1280,360,1};
+        // Keep every row below the repositioned HUD, including the floor.
+        main.y=SPLIT_TOP*scale;
+        main.height=SPLIT_HEIGHT*scale;
+        dkCmdBufBlitImage(cmd,&target,&main,&pair_view,&half,
+            option[FILTER]?DkBlitFlag_FilterLinear:0,0);
+        dkCmdBufBarrier(cmd,DkBarrier_Full,DkInvalidateFlags_Image);
+        dkCmdBufBindRenderTarget(cmd,&pair_view,NULL);
+        viewport(half);
+        pipeline[1]=&hud_shader;
+        dkCmdBufBindShaders(cmd,DkStageFlag_GraphicsMask,pipeline,2);
+        dkCmdBufDraw(cmd,DkPrimitive_Triangles,3,1,batch.count,0);
+        dkCmdBufBarrier(cmd,DkBarrier_Full,DkInvalidateFlags_Image);
+        dkCmdBufBindRenderTarget(cmd,&view[slot],NULL);
+        viewport((DkImageRect){0,0,0,1280,720,1});
+        valid_views|=1u<<split_eye;
+        dkCmdBufClearColorFloat(cmd,0,15,0.015f,0.020f,0.03f,1);
+        dkCmdBufBarrier(cmd,DkBarrier_Full,DkInvalidateFlags_Image);
+        if(valid_views==3)half=(DkImageRect){0,0,0,1280,720,1};
+        dkCmdBufBlitImage(cmd,&pair_view,&half,&view[slot],&half,0,0);
+    }else if(wide){
         DkImageRect screen={0,0,0,1280,720,1};
         dkColorStateSetBlendEnable(&color,0,false);
         dkCmdBufBindColorState(cmd,&color);
@@ -226,12 +262,16 @@ static void draw_scene(int slot,bool capture){
         scale_screen(slot,batch.top?0:1,&target,main);
         scale_screen(slot,batch.top?1:0,&target,sub);
     }
-    if(hud){
+    if(hud && !split){
         dkCmdBufBarrier(cmd,DkBarrier_Full,DkInvalidateFlags_Image);
         pipeline[1]=&hud_shader;
         dkCmdBufBindShaders(cmd,DkStageFlag_GraphicsMask,pipeline,2);
-        viewport((DkImageRect){0,592,0,1280,128,1});
-        dkCmdBufDraw(cmd,DkPrimitive_Triangles,3,1,batch.count,0);
+        viewport((DkImageRect){0,0,0,1280,720,1});
+        const DkScissor clips[]={{16,0,190,68},{1072,0,208,68},{1144,592,136,128}};
+        for(int i=0;i<3;i++){
+            dkCmdBufSetScissors(cmd,0,&clips[i],1);
+            dkCmdBufDraw(cmd,DkPrimitive_Triangles,3,1,batch.count,0);
+        }
         dkCmdBufBarrier(cmd,DkBarrier_Full,DkInvalidateFlags_Image);
     }
 }
@@ -242,6 +282,7 @@ void display_open(void){
     dev=dkDeviceCreate(&dm);
     open_scene();
     fbmem=images(fb,view,3,1280,720,true);
+    pair_mem=images(&pair_image,&pair_view,1,1280,720,false);
     readback=block(PIXELS*4,DkMemBlockFlags_CpuUncached);
     const DkImage *list[]={fb,fb+1,fb+2};
     DkSwapchainMaker sm;
@@ -285,8 +326,9 @@ static void overlay(int slot){
         int y=option[CORNER]&2?676:12;
         if(fullscreen_course()){
             if(option[CORNER]&1)x-=hud&&y>500?130:0;
-            else x+=hud&&y>500?230:0;
-        }else if(option[LAYOUT]<2 && !(option[CORNER]&1))x=972;
+            if(hud && y<100)y=72;
+        }else if(versus_mode==1 && course_active){x=12;y=312;}
+        else if(option[LAYOUT]<2 && !(option[CORNER]&1))x=972;
         static int previous=-1;
         static uint32_t counter[PANEL_W*32];
         if(fps!=previous){settings_draw(counter);previous=fps;}
@@ -336,6 +378,7 @@ void display_close(void){
     dkSwapchainDestroy(swap);
     dkMemBlockDestroy(readback);
     dkMemBlockDestroy(fbmem);
+    dkMemBlockDestroy(pair_mem);
     dkMemBlockDestroy(scene_mem);
     dkMemBlockDestroy(ui_mem);
     dkMemBlockDestroy(zmem);
