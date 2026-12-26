@@ -13,6 +13,7 @@
 #include "batch.h"
 #include "settings.h"
 #include "versus.h"
+#include "newer.h"
 
 extern const u32 game_image[];
 extern const u8 game_end[];
@@ -20,7 +21,8 @@ extern void enter_game(uintptr_t entry);
 extern void video_command(u32,u32);
 extern u32 *video_frame(void);
 extern void display_open(void),display_frame(const void*),display_close(void);
-static PadState pad,second;
+static PadState pad,second,third,fourth;
+static PadState *const party_pads[]={&pad,&second,&third,&fourth};
 static bool sockets;
 static void end_match(void){
     versus_mode=split_eye=0;
@@ -143,7 +145,7 @@ static bool load(void){
         strcpy(error,"Process mapping unavailable. Use full-memory hbmenu.");return false;
     }
     strcpy(error,"Memory mapping failed. Launch from full-memory hbmenu.");
-    if(!map_region(0x98000000,0x2000000,NULL,0,false))return false;
+    if(!map_region(0x98000000,2*ROM_SIZE,NULL,0,false))return false;
     void *rom=(void*)0x98000000u;
     FILE *f=fopen("nsmb.nds","rb");
     if(!f){strcpy(error,"Place nsmb.nds next to NSMBDS_NX.nro.");return false;}
@@ -168,16 +170,37 @@ static bool load(void){
     return true;
 }
 
+static const char *switch_mod(void){
+    u8 *base=(void*)0x98000000u;
+    if(!newer_active){
+        static const u8 expected[]={0xe0,0x6f,0x46,0xc3,0x36,0x3c,0xf6,0x7f,0x91,0x75,0xd2,0x21,0xaa,0xcd,0x36,0x4f,0xde,0xde,0x6e,0x05};
+        FILE *f=fopen("Mods/NewerDS.xdelta","rb");
+        if(!f)return "Missing Mods/NewerDS.xdelta";
+        u8 *patch=malloc(PATCH_SIZE);
+        bool ok=patch && fread(patch,1,PATCH_SIZE,f)==PATCH_SIZE && fgetc(f)==EOF && !ferror(f);
+        fclose(f);
+        if(ok)ok=newer_decode(base,patch,base+ROM_SIZE);
+        free(patch);
+        u8 hash[20];
+        if(ok)sha1CalculateHash(hash,base+ROM_SIZE,NEWER_SIZE);
+        if(!ok || memcmp(hash,expected,20))return "Expected Newer DS 1.19 for the USA ROM.";
+    }
+    newer_active=!newer_active;
+    newer_mount(base,newer_active);
+    trace("Newer DS",newer_active);
+    return NULL;
+}
+#define SAVE_FILE(ext) (newer_active?"newer" ext:"nsmb" ext)
 static bool write_save(const void *p,size_t n){
-    FILE *f=fopen("nsmb.tmp","wb");
+    FILE *f=fopen(SAVE_FILE(".tmp"),"wb");
     if(!f)return false;
     bool ok=fwrite(p,1,n,f)==n;
     if(fclose(f)!=0||!ok)return false;
-    if(access("nsmb.sav",F_OK)==0){
-        remove("nsmb.bak");
-        if(rename("nsmb.sav","nsmb.bak"))return false;
+    if(access(SAVE_FILE(".sav"),F_OK)==0){
+        remove(SAVE_FILE(".bak"));
+        if(rename(SAVE_FILE(".sav"),SAVE_FILE(".bak")))return false;
     }
-    return rename("nsmb.tmp","nsmb.sav")==0;
+    return rename(SAVE_FILE(".tmp"),SAVE_FILE(".sav"))==0;
 }
 static u64 held_buttons(PadState *p){
     u64 raw=padGetButtons(p);
@@ -204,6 +227,71 @@ static u64 held_buttons(PadState *p){
     return b;
 }
 static u64 blocked;
+static u32 ds_buttons(u64 b){
+    static const u64 mask[]={
+        HidNpadButton_A,HidNpadButton_B,HidNpadButton_Minus,HidNpadButton_Plus,
+        HidNpadButton_Right|HidNpadButton_StickLRight,HidNpadButton_Left|HidNpadButton_StickLLeft,
+        HidNpadButton_Up|HidNpadButton_StickLUp,HidNpadButton_Down|HidNpadButton_StickLDown,
+        HidNpadButton_R,HidNpadButton_L,HidNpadButton_X,HidNpadButton_Y};
+    u32 keys=0;
+    for(int i=0;i<12;i++)if(b&mask[i])keys|=1u<<i;
+    return keys;
+}
+static u32 multiplayer(u32 *order){
+    u32 result=0;
+    multiplayer_choice=1;
+    multiplayer_panel=2;
+    for(int i=0;i<4;i++)characters[i]=i;
+    menu=true;
+    u64 prev=held_buttons(&pad);
+    while(last_pixels){
+        if(!appletMainLoop())longjmp(quit,1);
+        connected_pads=0;
+        for(int i=0;i<4;i++){
+            padUpdate(party_pads[i]);
+            if(padIsConnected(party_pads[i]))connected_pads|=1<<i;
+        }
+        u64 held=held_buttons(&pad),down=held&~prev;
+        prev=held;
+        display_frame(last_pixels);
+        if(down&HidNpadButton_B)break;
+        if(ds_buttons(down)&0xc0){
+            int i=multiplayer_choice;
+            int next=1+(characters[i]-1+((ds_buttons(down)&128)?1:2))%3;
+            for(int j=1;j<4;j++)if(characters[j]==next){
+                characters[j]=characters[i];
+                characters[i]=next;
+                break;
+            }
+        }else if(down&HidNpadButton_Y){
+            multiplayer_choice=multiplayer_choice%(adventure_count-1)+1;
+        }else{
+            if(ds_buttons(down)&32)adventure_count=adventure_count==2?4:adventure_count-1;
+            if(ds_buttons(down)&16)adventure_count=adventure_count==4?2:adventure_count+1;
+            if(down&HidNpadButton_X){
+                HidLaControllerSupportArg arg;
+                HidLaControllerSupportResultInfo info={0};
+                hidLaCreateControllerSupportArg(&arg);
+                arg.hdr.player_count_min=1;
+                arg.hdr.player_count_max=4;
+                arg.hdr.enable_single_mode=false;
+                if(R_SUCCEEDED(hidLaShowControllerSupport(&info,&arg)) && info.player_count>=2)
+                    adventure_count=info.player_count;
+                padUpdate(&pad);
+                prev=held_buttons(&pad);
+            }else if(down&HidNpadButton_A){
+                for(int i=0;i<4;i++)order[i]=characters[i];
+                result=adventure_count;break;
+            }
+            if(multiplayer_choice>=adventure_count)multiplayer_choice=1;
+        }
+    }
+    menu=false;
+    multiplayer_panel=0;
+    blocked=held_buttons(&pad);
+    timing.last=0;
+    return result;
+}
 static u32 input(u32 *touch){
     padUpdate(&pad);
     u64 b=held_buttons(&pad);
@@ -212,6 +300,8 @@ static u32 input(u32 *touch){
     b&=~blocked;
     if(versus_mode<2 && last_pixels && (padGetButtonsDown(&pad)&HidNpadButton_ZL)){
         menu=true;
+        option[MOD]=newer_active;
+        mod_status=NULL;
         while(menu){
             display_frame(last_pixels);
             if(!appletMainLoop())longjmp(quit,1);
@@ -226,6 +316,21 @@ static u32 input(u32 *touch){
                 *touch=0;
                 return 0;
             }
+            if(selection==MOD && (down&HidNpadButton_A)){
+                if(option[MOD]==newer_active){mod_status="Already active. Use Left / Right to switch.";continue;}
+                mod_status="Loading...";
+                display_frame(last_pixels);
+                mod_status=switch_mod();
+                if(mod_status)continue;
+                end_match();
+                menu=course_active=wide_course=split_course=false;
+                blocked=held_buttons(&pad);
+                startup=0;
+                last_pixels=NULL;
+                settings_save();
+                apply_volume();
+                longjmp(quit,2);
+            }
             if(down&HidNpadButton_L)settings_page(-1);
             if(down&HidNpadButton_R)settings_page(1);
             if(down&(HidNpadButton_Up|HidNpadButton_StickLUp))settings_move(-1);
@@ -235,17 +340,10 @@ static u32 input(u32 *touch){
         }
     }
     if(!(course_active&&option[ITEM]==1) && (padGetButtonsDown(&pad)&HidNpadButton_StickR))option[LAYOUT]=(option[LAYOUT]+1)%5;
-    u32 keys=0;
-    static const u64 mask[]={
-        HidNpadButton_A,HidNpadButton_B,HidNpadButton_Minus,HidNpadButton_Plus,
-        HidNpadButton_Right|HidNpadButton_StickLRight,HidNpadButton_Left|HidNpadButton_StickLLeft,
-        HidNpadButton_Up|HidNpadButton_StickLUp,HidNpadButton_Down|HidNpadButton_StickLDown,
-        HidNpadButton_R,HidNpadButton_L,HidNpadButton_X,HidNpadButton_Y};
-    for(int i=0;i<12;i++)if(b&mask[i])keys|=1u<<i;
+    u32 keys=ds_buttons(b);
     if(versus_mode==1 && course_active){
         padUpdate(&second);
-        u64 b2=held_buttons(&second);
-        for(int i=0;i<12;i++)if(b2&mask[i])keys|=1u<<(20+i);
+        keys|=ds_buttons(held_buttons(&second))<<20;
     }
     *touch=0;
     HidTouchScreenState state;
@@ -324,6 +422,13 @@ static void present_game(void){
 static u32 service(u32 event,u32 a,u32 b,u32 c){
     void *p=(void*)(uintptr_t)a;
     switch(event){
+    case 13:return multiplayer(p);
+    case 15:
+        for(unsigned i=1;i<b && i<4;i++){
+            padUpdate(party_pads[i]);
+            ((u32*)p)[i]=ds_buttons(held_buttons(party_pads[i]));
+        }
+        return 0;
     case 0:
         snprintf(error,sizeof error,"Game stopped at %08x on frame %u.",a,frames);
         trace("halt",a);longjmp(quit,1);
@@ -371,6 +476,7 @@ static u32 service(u32 event,u32 a,u32 b,u32 c){
     case 9:{
         if(c){end_match();return -1;}
         if(!a){versus_mode=1;return 1;}
+        if(newer_active)return -1;
         if(!sockets){
             if(R_FAILED(socketInitializeDefault()))return -1;
             sockets=true;
@@ -389,8 +495,8 @@ static u32 service(u32 event,u32 a,u32 b,u32 c){
     case 4:video_command(a,b);break;
     case 5:for(u32 i=0;i<b/4;i++)gx3d_fifo_write(((u32*)p)[i]);break;
     case 6:{
-        FILE *f=fopen("nsmb.sav","rb");
-        if(!f&&errno==ENOENT)f=fopen("nsmb.bak","rb");
+        FILE *f=fopen(SAVE_FILE(".sav"),"rb");
+        if(!f&&errno==ENOENT)f=fopen(SAVE_FILE(".bak"),"rb");
         if(!f&&errno==ENOENT)return startup;
         bool ok=f&&fread(p,1,b,f)==b&&fgetc(f)==EOF&&!ferror(f);
         if(f)fclose(f);
@@ -427,10 +533,12 @@ int main(int argc,char **argv){
         strcpy(path,argv[0]);
         *strrchr(path,'/')=0;
     }
-    padConfigureInput(2,HidNpadStyleSet_NpadStandard);
+    padConfigureInput(4,HidNpadStyleSet_NpadStandard);
     hidSetNpadJoyHoldType(HidNpadJoyHoldType_Horizontal);
     padInitializeDefault(&pad);
     padInitialize(&second,HidNpadIdType_No2);
+    padInitialize(&third,HidNpadIdType_No3);
+    padInitialize(&fourth,HidNpadIdType_No4);
     hidInitializeTouchScreen();
     if(chdir(path)!=0)strcpy(error,"Could not open the NRO folder.");
     else {
@@ -468,7 +576,7 @@ int main(int argc,char **argv){
     if(error[0]){
         trace(error,0);
         consoleInit(NULL);
-        printf("\n  NSMBDS_NX   /   0.1.12\n\n  %s\n\n  Press + to exit.\n",error);
+        printf("\n  NSMBDS_NX   /   0.1.19\n\n  %s\n\n  Press + to exit.\n",error);
         while(appletMainLoop()){padUpdate(&pad);if(padGetButtonsDown(&pad)&HidNpadButton_Plus)break;consoleUpdate(NULL);}
         consoleExit(NULL);
     }

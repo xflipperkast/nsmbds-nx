@@ -15,7 +15,8 @@ float pill(vec2 p,vec2 halfSize,float r){
 // Pixel labels for the other player. The score and lives below are
 // the game's own animated sprites, including the ten-star layout.
 bool glyph(int n,vec2 p){
-    int bits=n==1?0x2c97:n==2?0x73e7:0x7be4;
+    const int shapes[13]=int[13](0x7b6f,0x2c97,0x73e7,0x73cf,0x5bc9,0x79cf,0x79ef,0x7249,0x7bef,0x7bcf,0x7be4,0x54a8,0x2bed);
+    int bits=shapes[n];
     ivec2 q=ivec2(floor(p/5.0));
     if(q.x<0||q.y<0||q.x>=3||q.y>=5)return false;
     return (bits&(1<<(14-q.x-q.y*3)))!=0;
@@ -52,11 +53,48 @@ vec4 arena(vec2 p){
         vec2 scale=vec2(1280,360)/vec2(info.x,192u-topRow);
         vec2 pos=vec2(float(info.w&65535u),float(info.w>>16)-float(topRow)-34.0);
         vec2 q=p-pos*scale;
-        if(glyph(0,(q+vec2(14,10))*1.25)||glyph(p1?1:2,(q+vec2(-2,10))*1.25))return tag;
+        if(glyph(10,(q+vec2(14,10))*1.25)||glyph(p1?1:2,(q+vec2(-2,10))*1.25))return tag;
         if(abs(q.x)<17.0 && abs(q.y)<12.0)return dark;
         if(q.y>=12.0 && abs(q.x)<(25.0-q.y)*0.7)return tag;
     }
     discard;
+}
+// The DS life counter uses 4bpp OBJ tiles, including four OAM pieces for
+// each portrait. The two patched portraits have their own palette.
+layout(std430,binding=1) readonly buffer LifeArt { uint art[]; };
+vec4 obj(int tile,ivec2 p,int width,int pal,vec4 bg){
+    int row=8*(tile+(p.y/8)*width+p.x/8)+(p.y&7);
+    int idx=int(art[row]>>((p.x&7)*4))&15;
+    if(idx==0)return bg;
+    uint c=art[pal/4+idx/2]>>((idx&1)*16);
+    return vec4(vec3(c&31u,(c>>5)&31u,(c>>10)&31u)/31.0,1.0);
+}
+vec4 lifeRow(vec2 p,vec4 ink){
+    int row=int(floor((p.y-5.0)/58.0));
+    if(p.y<5.0 || row>=int((info.w>>24)&7u))discard;
+    vec2 d=p-vec2(112,33+58*row);
+    int who=int((art[512]>>(8+row*2))&3u);
+    int lives=row==0?int(art[512]&127u):int((info.w>>(8*max(0,row-1)))&127u);
+    bool dead=(info.w&(1u<<(27+row)))!=0u;
+    if(dead && lives>0 && (art[512]&(128u|(1u<<(16+row))))==0u && length(d-vec2(104,0))<17.0)
+        return glyph(12,d-vec2(96.5,-12.5))?ink:vec4(0.55,1,0.84,1);
+    float a=pill(d,vec2(84,26),16.0);
+    if(a<=0.0)discard;
+    vec4 c=dead?vec4(0.31,0.055,0.09,0.9):ink;
+    ivec2 q=ivec2(floor(d*0.5))+ivec2(34,12);
+    if(all(greaterThanEqual(q,ivec2(0))) && all(lessThan(q,ivec2(24)))){
+        int base=who==0?24:who==1?33:who==2?51:42;
+        int tile=q.y<16?(q.x<16?0:4):(q.x<16?6:8);
+        c=obj(base+tile,q&15,q.x<16?2:1,who<2?1984:1920,c);
+    }
+    q.y-=4;
+    if(q.y>=0 && q.y<16){
+        if(q.x>=25 && q.x<41)c=obj(20,q-ivec2(25,0),2,1952,c);
+        if(lives>=10 && q.x>=44 && q.x<52)c=obj(2*(lives/10),q-ivec2(44,0),1,1952,c);
+        if(q.x>=53 && q.x<61)c=obj(2*(lives%10),q-ivec2(53,0),1,1952,c);
+    }
+    c.a*=a;
+    return c;
 }
 void main(){
     // The HUD is measured in Switch pixels. Sample equally along both
@@ -64,6 +102,7 @@ void main(){
     vec2 p=uv;
     if((info.z&0x80000000u)!=0u){result=arena(p);return;}
     vec4 ink=vec4(0.055,0.095,0.16,0.86);
+    if((info.z&4u)!=0u && p.x<240.0){result=lifeRow(p,ink);return;}
     vec2 delta=p-vec2(1208,656);
     if(length(delta)<59.0){
         result=length(delta)<54.0?readSub(ivec2(vec2(216,152)+delta*0.56)):ink;

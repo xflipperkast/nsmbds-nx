@@ -1,6 +1,6 @@
 # NSMBDS_NX
 
-Experimental native Nintendo Switch port for single-player and Mario vs Luigi testing. The game code compiles to AArch64 from the [matching decompilation](decomp/README.md). The Switch host uses libnx and deko3d. There is no DS CPU emulator.
+Experimental native Nintendo Switch port for single-player, local co-op and Mario vs. Luigi. The game code compiles to AArch64 from the [matching decompilation](decomp/README.md). The Switch host uses libnx and deko3d. There is no DS CPU emulator.
 
 ## Hardware test
 
@@ -32,9 +32,27 @@ The port writes `nsmb.sav` (8 KiB), a previous-save backup `nsmb.bak`, and `NSMB
 
 Version 0.1.1 adds stereo sound from the external ROM. When updating from 0.1.0, replace only the NRO and relaunch the game. Check for music on the title screen and sound effects when moving the menu cursor or jumping. If the game stays silent, exit with **Plus and Minus** and check the log for `stereo audio started`, `first nonzero audio submitted` or an `audout` error.
 
+## Newer DS 1.19 preview
+
+Start with the unmodified USA `nsmb.nds` next to the NRO. Put the matching USA patch in `Mods/NewerDS.xdelta`. Press **ZL**, use **L / R** to select **Mods**, choose **Newer DS 1.19** or **Vanilla** with **Left / Right** and press **A**. This restarts the running game and discards unsaved progress. **B** cancels. A fresh NRO launch starts vanilla.
+
+The port verifies the patch result in memory. It uses `newer.sav` and `newer.bak` for Newer, separate from `nsmb.sav` and `nsmb.bak`. On the world map press **Minus** to see Star Coins, **L / R** to browse visited worlds, **A** to travel and **B** to close.
+
+Version 0.1.19 mounts all 3,149 Newer files and their directory table. Press **A** at the running title to open Newer file select. Choose a slot with **Left / Right** and press **A** to play. **B** returns to the title. An empty slot starts the chase and story card. An existing save resumes on the map. The port loads separate music for file select and the opening. Use Vanilla for Multiplayer and Minigames. Some custom actors, scene-specific music changes, cutscenes, bosses and menus are still missing. Later levels may be impassable. Use Vanilla for LAN.
+
+## Adventure
+
+Choose **Multiplayer → Adventure**. Use **X** for Switch controller setup and **Left / Right** to choose two, three or four players. **A** opens the normal file menu. Each active player spawns in the course even if their controller is still waiting to connect.
+
+P1 is Mario and controls the world map and file progression. Press **Y** to select a guest slot, then **Up / Down** to choose Luigi, Waluigi or Wario. Choosing a character already in play swaps the two guests. The group shares one camera that widens up to 1.25× as players spread apart. Players can push each other sideways and bounce off teammates. The screen edges keep the group together.
+
+Each player has a separate life count. Press **A** on your own controller to rejoin a surviving teammate after a death. Rejoining requires a remaining life and is disabled during boss fights. If you run out, a teammate clearing the level grants you four lives. Guest lives last for the current Adventure session. The original save format is unchanged.
+
+This mode is experimental. Use a new file for testing. Power-ups, exits, bosses and scripted scenes still need wider campaign testing.
+
 ## Mario vs Luigi
 
-Choose Mario vs Luigi on the title screen. The port uses the original two menu blocks, character selector, rules and courses.
+Choose **Multiplayer → Mario vs. Luigi** on the title screen. The port uses the original two menu blocks, character selector, rules and courses.
 
 - **Single Switch – Split Screen** opens the Switch controller setup. Pair two controllers with L + R or use SL + SR on each sideways Joy-Con. Player 1 chooses the character and rules. Player 1 is on top and player 2 is below. Each half shows the original stars and lives for both characters, the current player's coin count, the map and the reserve item. The default is three lives. Choosing Endless hides the life icons as in the original game.
 - The game updates both players every tick and alternates cameras, so at 60 FPS each view refreshes 30 times per second. Each 1280×360 half shows a 568×160 view of the course. The top 32 DS rows supply the HUD, so players can briefly leave the view when jumping from high platforms. Split screen caps the 3D scale at 5×. Solo settings are unchanged.
@@ -43,6 +61,12 @@ Choose Mario vs Luigi on the title screen. The port uses the original two menu b
 The Linux test suite checks both split-screen cameras on all five arenas and a rematch on the first. Set `NSMB_TEST_LAN=1` when running `port/test.sh` to also run two native processes and compare their inputs and camera positions. LAN is experimental and needs testing on two physical consoles.
 
 ## Status
+
+Version 0.1.15 adds an original two-button page for Adventure and Mario vs. Luigi, selectable Adventure guests, stacked life counters with the game and patch icons, and the original death animation before rejoining.
+
+Version 0.1.14 adds capped Wario and Waluigi heads, individual lives, manual respawns, player contact and a shared zoom limit in Adventure.
+
+Version 0.1.13 adds the Multiplayer menu and experimental shared-screen Adventure for two to four local players. The build imports Waluigi and Wario model data from the supplied patch. The Switch still loads the original game from the separate unmodified ROM.
 
 Version 0.1.12 keeps the starting castle and repeating hills available together in World 1-1. The deko3d renderer selects the scenery for each pixel so the hills and trees scroll smoothly through both widescreen edges.
 

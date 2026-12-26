@@ -10,7 +10,8 @@ typedef struct {
     int32_t line3[192];
     uint32_t width,scroll1,scroll3,poly;
     uint32_t terrain,castle_bg;
-    uint8_t pad[232];
+    uint32_t panels;
+    uint8_t pad[228];
     VramMap pages;
     uint8_t reserved[0x900-sizeof(VramMap)];
     uint32_t sprites[2][12][(SPLIT_WIDTH+15)/16][4];
@@ -85,6 +86,12 @@ void upload_layers(const FrameSnapshot *f,void *dst,LayerBounds *b){
         in.pages.page[r][p]=offset;
         memcpy((uint8_t*)dst+offset,src,16384);
         offset+=16384;
+    }
+    if(f->newer_mode>1 && offset+2*256*192*2<=LAYER_BYTES-4096){
+        in.panels=offset;
+        memcpy((uint8_t*)dst+offset,f->newer_panels,2*256*192*2);
+        b->black=false;
+        for(int j=0;j<12;j++){b->left[j]=0;b->right[j]=in.width;}
     }
     memcpy(dst,&in,sizeof in);
 }

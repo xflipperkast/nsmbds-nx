@@ -1,5 +1,6 @@
 """Translate platform entry points in the generated tree. Keep game logic in decomp."""
 import re
+from pathlib import Path
 
 hooks = dict.fromkeys('''
 InitTickAlarmThreadThenSetHandler InitTouchAndClearSourcePointers UpdateSleep PM_Init OS_InitTick
@@ -73,6 +74,8 @@ void nx_log(const char*,unsigned);
 #endif
 '''
 def adapt(p,s):
+    from adventure import adventure
+    s=adventure(p,s)
     if str(p)=='src/main/main_oam_entries.cpp':
         # Object attributes only hold nine X bits. Retain the actual signed
         # position through both priority lists until the GPU takes a snapshot.
@@ -240,16 +243,234 @@ static unsigned nx_quad_bank(unsigned x){
         s='extern "C" unsigned nx_match;\n'+s
         for sig in ('BOOL TileMapView::TryCompleteHandshake() {','s32 DoesAllHaveSyncBitWrapper(u32 bit) {'):
             s=s.replace(sig,sig+' if(nx_match)return 1;')
+    if p.name in ('world_map_scene.cpp','sub_screen_panel.cpp','tile_map_view_display_layers.cpp'):
+        s='extern "C" unsigned nx_newer,nx_wallpaper;\n'+s
+        # Newer 1.19 bottom UI uses five sets of tiled wallpaper assets.
+        # External file IDs are FAT indices minus 0x83.
+        for token,index in (
+                ('FILE_UISTUDIO_D_2D_UI_O_1P_COURSE_SELECT_B_D_NCG_BIN',3102),
+                ('FILE_UISTUDIO_D_2D_UI_O_1P_COURSE_SELECT_B_D_NCL_BIN',3112),
+                ('gSubBg3ScreenFileIds[fileIdIndex]',3132),
+                ('FILE_UISTUDIO_D_2D_UI_O_1P_GAME_IN_B_D_NCG_BIN',3107),
+                ('gSubScreenPanelBg3FileIds[gSubBg3ScreenIndex]',3127)):
+            wallpaper_init='nx_wallpaper=(unsigned)gSaveCache.mUnk_38%5;\n    ' if index in (3102,3107) else ''
+            s=s.replace('LoadCompressedFileInto('+token+',',wallpaper_init+f'LoadCompressedFileInto(nx_newer?{index-131}+nx_wallpaper:{token},')
+        s=s.replace('LoadCompressedFileToHeap(0x753)','LoadCompressedFileToHeap(nx_newer?2986+nx_wallpaper:0x753)')
+        s=s.replace('AcquireHeapFileInActiveSlots(FILE_UISTUDIO_UI_O_1P_COURSE_SELECT_O_UD_NCL_BIN, 0)',
+                    'AcquireHeapFileInActiveSlots(nx_newer?2991+nx_wallpaper:FILE_UISTUDIO_UI_O_1P_COURSE_SELECT_O_UD_NCL_BIN, nx_newer)')
+        if p.name=='world_map_scene.cpp':
+            s='extern "C" void nx_world_ui(int,const u8*);\n'.replace('u8','unsigned char')+s
+            a='s32 WorldMapScene::AdvanceOnExecute() {\n    UpdateSlotInputBits();'
+            s=s.replace(a,a+'''
+    static int browse=-1;
+    if(nx_newer){
+        unsigned pressed=gParticipantInputBits[gOwnParticipantInputIndex].mPressedBits;
+        if(browse<0 && (pressed&4) && gIsWorldTouchEnabled && !gIsEnterPending){
+            browse=gSaveCache.mWorldIndex;
+        }else if(browse>=0){
+            if(pressed&0x330){
+                for(int i=0;i<8;i++){
+                    browse=(browse+((pressed&0x110)?1:7))%8;
+                    if(gSaveCache.mWorldFlags.mWords[browse]&WORLD_FLAG_MAP_ENTERED)break;
+                }
+            }
+            if(pressed&7){
+                if(pressed&1)gTargetWorldIndex=browse;
+                browse=-1;
+                nx_world_ui(-1,0);
+                return 1;
+            }
+        }
+        if(browse>=0){
+            nx_world_ui(browse,&gSaveCache.mFirstEntryFlags.mFlagsByEntry[0][0]);
+            return 1;
+        }
+    }''')
+            s=s.replace('drawOffset, worldAddend, 0x10);','drawOffset, nx_newer && worldAddend?0xf7+worldIndex:worldAddend, 0x10);')
+            s=s.replace('flagAddend = 0xff;', 'flagAddend = nx_newer?0xf7:0xff;')
+            s=s.replace('GX_SetBankForSubOBJ(0x100);','GX_SetBankForSubOBJ(nx_newer?8:0x100);')
+            s=s.replace('LoadMainObjPalette(0x780, 0, 0);','''if(nx_newer){
+        LoadMainObjExtendedPalette(0x780,0,0);
+    }else LoadMainObjPalette(0x780,0,0);''')
+        if p.name=='tile_map_view_display_layers.cpp':
+            i=s.index('MIi_CpuCopyFast(gSubObjPaletteData',s.index('void UploadSubObjGraphicsAndPalette(void)'))
+            s=s[:i]+'''if(nx_newer){
+        *(volatile u8*)0x84000249=0x83;
+        *(volatile u32*)0x84001000|=0x80000000u;
+        MIi_CpuCopyFast(gSubObjPaletteData,(void*)0x868a0000,8192);
+    }else '''+s[i:]
+    if p.name=='world_map_oam_entries.cpp':
+        # Newer's main world icons are 8bpp. Convert the source entries by
+        # symbol, since the native linker can reorder individual arrays.
+        entries=re.findall(r'^OamSourceEntry (\w+)(?:\[(\d+)\])? =',s,flags=re.M)
+        s+='\nextern "C" void nx_map_icons(){\n'
+        for name,count in entries:
+            s+=f'    for(unsigned i=0;i<{count or 1};i++){{u16 *p=(u16*)&{name}+i*4;p[0]|=0x2000;p[2]=(p[2]&0xc00)|((p[2]&1023)*2);}}\n'
+        s+='}\n'
+    if p.name in ('title_menu.cpp','course_intro_screen.cpp'):
+        s='extern "C" unsigned nx_newer;\nextern "C" void nx_ui(unsigned,unsigned);\n'+s
+    if p.name=='course_intro_screen.cpp':
+        s='extern "C" int nx_course_anim();\n'+s
+        s=s.replace('if (OS_GetTick() - mStartTick > 0xee8f6)', 'if (nx_newer ? nx_course_anim() : OS_GetTick() - mStartTick > 0xee8f6)')
+        a='s32 CourseIntroScreen::TryInitOnCreate() {'
+        s=s.replace(a,a+'''
+    if(nx_newer)nx_ui(3,(gSaveCache.mWorldIndex*24+gNodeKind) |
+        (GetSlotLivesRemaining(0)<<8) | (GetSlotCharacter(0)==1?32768:0));''')
+        s=s.replace('    gSoundRequestBlockFlags &= ~1;', '    nx_ui(0,0);\n    gSoundRequestBlockFlags &= ~1;')
+    if p.name in ('peach.cpp','title_koopajr.cpp') and 'ov009' in str(p):
+        s='extern "C" unsigned nx_newer,nx_opening;\n'+s
+        peach=p.name=='peach.cpp'
+        if not peach:
+            s=s.replace('FILE_ENEMY_KOOPAJR_TTL_NSBCA','(nx_newer?0x57d:FILE_ENEMY_KOOPAJR_TTL_NSBCA)')
+        model='mPeachNsbmdAndPeachTtlNsbca' if peach else 'mKoopajrDemoNsbmdAndKoopajrTtlNsbca'
+        name='Peach' if peach else 'TitleKoopajr'
+        a='s32 '+name+'::AdvanceOnExecute() {'
+        s=s.replace(a,a+'''
+    if(nx_opening){
+        if(mStateNumber!=-1)MODEL.StartAnimation(ANIM,0,0x1000,0);
+        mStateNumber=-1;
+        mPos.x=((int)nx_opening*3-144)*4096;
+        mPos.y=-0xa0000;
+        mPos.z=0;
+        mRotation.mAngleY=12000;
+        mScale.x=mScale.y=mScale.z=0x1000;
+        MODEL.mFrameIndexCounter.AdvanceFrame();
+        return TRUE;
+    }'''.replace('MODEL',model).replace('ANIM','6' if peach else '10'))
+    if p.name=='load_mat_texture_params.cpp':
+        s='extern "C" unsigned nx_newer;\n'+s
+        a='    AcquireHeapFileInActiveSlots(FILE_PLAYER_PL_TTL_LZ_BIN, 1);'
+        s=s.replace(a,a+'\n    if(nx_newer){AcquireHeapFileInActiveSlots(0x6e4,1);AcquireHeapFileInActiveSlots(0x6e1,1);}')
+    if p.name=='title_character_model.cpp':
+        s='extern "C" unsigned nx_newer;\n'+s
+        s=s.replace('FindSlotFileData(tableRow->mFileId);','''FindSlotFileData(nx_newer && animationIndex==2?(mCharacterIndex?0x6e1:0x6e4):tableRow->mFileId);
+    if(nx_newer && animationIndex==2)fileAnimationIndex=0;''')
+        s=s.replace('tableRow->mAnimationSpeed, startFrame','nx_newer && animationIndex==2?0x1500:tableRow->mAnimationSpeed, startFrame')
+    if p.name=='title_character.cpp':
+        s='extern "C" unsigned nx_runners,nx_opening;\n'+s
+        s=s.replace('if (mCreator->mChildrenHidden != 0)', 'if (!nx_runners && mCreator->mChildrenHidden != 0)')
+        a='s32 TitleCharacter::AdvanceOnExecute() {'
+        s=s.replace(a,a+'''
+    if(nx_runners || nx_opening){
+        int luigi=mCreationParam&1;
+        int x=luigi?92:156;
+        int anim=2;
+        if(nx_opening){
+            int dt=(int)nx_opening-120;
+            x=(luigi?44:60)+(dt>0?dt*3:0);
+            if(dt<=0)anim=0;
+        }
+        if(mModel.mAnimationIndex!=anim)mModel.StartAnimation(anim,0);
+        mRotation.mAngleY=0x3000;
+        mScale.x=mScale.y=mScale.z=nx_opening?0x1800:0x1d00;
+        mPos.x=x*4096;
+        mPos.y=-0xa0000;
+        mPos.z=0;
+        mModel.AdvanceAnimation();
+        return TRUE;
+    }''')
+    if p.name=='title_menu.cpp':
+        s='''extern "C" unsigned nx_runners,nx_opening,nx_file_music,nx_keys;
+extern "C" void nx_title_frame(unsigned),nx_file_frame(unsigned),nx_story_frame(unsigned);
+extern "C" int nx_title_can_enter();
+'''+s
+        s=s.replace('void TitleSequence::AdvanceNoInputFrames() {','void TitleSequence::AdvanceNoInputFrames() {\n    if(nx_newer)return;')
+        s=s.replace('    mLogo.Draw();','    if(!nx_newer)mLogo.Draw();')
+        s=s.replace('    mScrollOffset += mScrollSpeed;', '''    if(nx_runners){
+        // Keep parallax layers independent when the 512px foreground wraps.
+        static unsigned distance;
+        distance+=0x2000;
+        gBgScrollBaseX[2]=distance&0x1fffff;
+        gBgScrollBaseX[3]=(distance/5)&0x1fffff;
+        gBgScrollBaseY[2]=gBgScrollBaseY[3]=0x120000;
+        return;
+    }
+    mScrollOffset += mScrollSpeed;''')
+        a='s32 TitleMenu::Release() {'
+        s=s.replace(a,a+'\n    nx_runners=nx_opening=nx_file_music=0; nx_ui(0,0);')
+        a='s32 TitleMenu::AdvanceOnExecute() {'
+        assert a in s
+        s=s.replace(a,a+'\n'+Path(__file__).with_name('newer_menu.inc').read_text())
+        s=s.replace('s32 TitleMenu::DrawObject() {','s32 TitleMenu::DrawObject() {\n    if(nx_newer && (mCreationParam || mState<2 || !mStep))return 1;')
+        s=s.replace('mFirstCharacterIndex = gCharacterIndex;', 'mFirstCharacterIndex = nx_newer?0:gCharacterIndex;')
+    if p.name=='sound_requests.cpp':
+        s='extern "C" unsigned nx_newer;\n'+s.replace('#define SOUND_HEAP_SIZE 0xc0000','#define SOUND_HEAP_SIZE (nx_newer?0x180000:0xc0000)')
+    if p.name=='reactive_object.cpp':
+        # Newer reserves sprite rows 1..19 for its own actors. Vanilla's
+        # unused rows alias SlotPlayer and must never create player clones.
+        s='extern "C" unsigned nx_newer;\n'+s
+        for index in ('kindIndex','entry->mKindIndex'):
+            a='if (gProcessKindsByKindIndex['+index+'] == 0x145)'
+            s=s.replace(a,'if(nx_newer && '+index+'<20)return NULL;\n    '+a)
+        i=s.index('BOOL ResolveTileStrike(')
+        s=s[:i]+Path(__file__).with_name('newer_blocks.inc').read_text()+'\n'+s[i:]
+        a='    u32 unwrappedPosX = posX;'
+        s=s.replace(a,'    if(nx_newer && nx_strike_triple(posX>>12,-(posY>>12),valueAtBit18))return TRUE;\n'+a,1)
+        a='if(nx_newer && entry->mKindIndex<20)'
+        s=s.replace(a,'if(nx_newer && entry->mKindIndex==6)nx_triple(entry,entryFlags);\n    '+a)
+    if p.name=='tile_map_view_ov000.cpp':
+        a='void TileMapView::LoadFilesAndUploadBgPalettes() {'
+        s='extern "C" void nx_reset_triples();\n'+s.replace(a,a+'\n    nx_reset_triples();')
+    if p.name=='course_scene.cpp' and 'void UploadExtendedPalettes(u8 rectId)' in s:
+        s='extern "C" void nx_check_theme(unsigned,const void*);\nextern "C" unsigned nx_newer;\n'+s
+        a='void UploadExtendedPalettes(u8 rectId) {'
+        s=s.replace(a,'''#include "main/file_loading.h"
+#include "main/rect_records.h"
+#include "vram_load_2d_graphics.h"
+extern u8 *gBg2CharSourceBlock;
+'''+a+'''
+    if(nx_newer){
+        unsigned theme=GetRectBg3BackgroundId(rectId);
+        unsigned tiles=theme==255?2643:2738+(theme<6?theme:0);
+        if(theme>=6)theme=theme==255?3:0;
+        LoadCompressedFileInto(tiles-131,(void*)0x86000000);
+        if(gBg2CharSourceBlock)LoadCompressedFileInto(2744-131+theme,gBg2CharSourceBlock);
+        static u32 palette[256];
+        LoadCompressedFileInto(2750-131+theme,palette);
+        GX_BeginLoadOBJExtPltt();
+        GX_LoadOBJExtPltt(palette,0,sizeof palette);
+        GX_EndLoadOBJExtPltt();
+        GX_BeginLoadBGExtPltt();
+        GX_LoadBGExtPltt(palette,0x4000,sizeof palette);
+        GX_EndLoadBGExtPltt();
+        LoadCompressedFileInto(2726-131+theme,(void*)0x86405e00);
+        LoadCompressedFileInto(2732-131+theme,(void*)0x86408200);
+        UploadMainObjExtendedPalette(0x69f,0x400);
+        nx_check_theme(theme,palette);
+        return;
+    }''')
     if p.name=='text_panel.cpp':
+        s='extern "C" unsigned nx_mode_step;\n'+s
         for i,label in enumerate(('Single Switch - Split Screen','Switch to Switch - LAN')):
             anchor='SetCanvasTileRecords(canvas, gTwoSubCanvasTileRecords, 4);'
             start=s.index('void TextPanel::SetupTwoSubCanvases') if not i else s.index('secondEntryIndex = 1;')
             s=s[:start]+s[start:].replace(anchor,anchor+'''
-        const char *label="'''+label+'''";
+        const char *label=nx_mode_step?"'''+label+'''":"'''+('Mario vs. Luigi' if i else 'Adventure')+'''";
         u16 *dst=(u16*)canvas->mText.GetTextBuffer();
         while(*label)*dst++=*label++;
         *dst=0;''',1)
     if p.name=='opponent_search_screen.cpp':
+        s='extern "C" unsigned nx_mode_step,nx_mode(unsigned);\n'+s
+        a='mSelectedOpponentKind = pressedIndex;'
+        s=s.replace(a,'''if(!nx_mode_step){
+                if(pressedIndex==1){
+                    nx_mode_step=1;
+                    mSelectedOpponentKind=0;
+                    RequestPageAndStartTimer(&gInitialPage,10,1);
+                }else if(nx_mode(0)){
+                    RequestPageAndStartTimer(NULL,10,1);
+                }
+                return;
+            }
+            '''+a,1)
+        i=s.index('            RequestPageAndStartTimer(NULL, 30, 1);',s.index('void OpponentSearchScreen::AdvanceInitialPage()'))
+        s=s[:i]+'''            if(nx_mode_step){
+                nx_mode_step=0;
+                mSelectedOpponentKind=1;
+                RequestPageAndStartTimer(&gInitialPage,10,1);
+                return;
+            }
+'''+s[i:]
         s='extern "C" int nx_pair(void);\n'+s.replace('mSelectedOpponentKind = pressedIndex;',
             'if(pressedIndex==0 && !nx_pair())return;\n            mSelectedOpponentKind = pressedIndex;')
         s='extern "C" int nx_search(unsigned,unsigned,unsigned);\n'+s
@@ -345,7 +566,17 @@ static unsigned nx_quad_bank(unsigned x){
         s=re.sub(r'\*\(Process\w+Fn \*\) g(\w+)Method',r'&Process::\1',s)
     # CodeWarrior materializes these constants, GCC would return dangling references.
     s=re.sub(r'const (\w+Fn)\s*&\s*(?=[\w:]+\()', r'\1 ',s)
+    if p.name=='sequence_archive_slot_control.c':
+        s='extern unsigned nx_newer;\n'+s
+        a='    if (!(gCurrentSeqNo == a && IsCurrentSeqHandleSet())'
+        s=s.replace(a,'    if(nx_newer && a==27 && gCurrentSeqNo==27){StopCurrentSeqAndClearState(0);gCurrentSeqNo=-1;}\n'+a)
     if p.name=='sound_archive_item_loading.c':
+        a='    NNSi_SndPlayerStartSeq(p, seqArc +'
+        s=s.replace(a,'''    extern unsigned nx_file_music;
+    extern void nx_log(const char*,unsigned);
+    if(nx_file_music)nx_log("Newer file effect",(seqArcNo<<16)|index);
+'''+a)
+        s=s.replace('    NNSi_SndPlayerStartSeq(p, s +', '    extern void nx_scene_audio(int,void**,void**);\n    nx_scene_audio(seqNo,&s,&r);\n    NNSi_SndPlayerStartSeq(p, s +')
         # The native mixer uses bit 31 of the sequence offset to identify
         # standalone music sequences, including when an effect has offset 0.
         s=s.replace('s)->mUnk_18, 0, r);','s)->mUnk_18, 0x80000000u, r);')

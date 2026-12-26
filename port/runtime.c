@@ -15,6 +15,7 @@ extern void _ZdlPv(void *);
 extern void *memcpy(void *,const void *,u32);
 extern void *memset(void *,int,u32);
 u8 *nx_rom=(u8*)0x98000000u;
+u32 nx_newer,nx_wallpaper;
 u32 nx_keys,nx_touch;
 u64 nx_ticks;
 void (*nx_irq)(u32);
@@ -37,6 +38,54 @@ int nx_save(u32 src,u32 dst,u32 len,u32 type){
 }
 u32 nx_course,nx_wide,nx_second,nx_match;
 u32 nx_margin;
+u32 nx_party,nx_skin,nx_pads[4],nx_lives[4];
+u32 nx_dead,nx_held,nx_boss,nx_leader;
+extern int gLivesRemaining[];
+void *nx_players[4];
+u32 nx_roster[4]={0,1,2,3},nx_dying[4],nx_mode_step;
+unsigned nx_mode(unsigned unused){
+    unsigned n=host(13,(u32)nx_roster,0,0);
+    if(n>=2 && n<=4){
+        nx_party=n;
+        nx_dead=nx_held=nx_leader=0;
+        for(unsigned i=0;i<4;i++){nx_lives[i]=5;nx_players[i]=0;nx_dying[i]=0;}
+        return n;
+    }
+    return 0;
+}
+extern const u8 nx_icons[];
+static u8 life_tiles[2048];
+void nx_hud_data(const void *tiles,const void *palette){
+    if(!nx_party)return;
+    const u8 *src=tiles;
+    memcpy(life_tiles,src,20*32);
+    memcpy(life_tiles+640,src+114*32,22*32);
+    memcpy(life_tiles+1344,nx_icons,608);
+    memcpy(life_tiles+1952,palette,32);
+    memcpy(life_tiles+1984,(const u8*)palette+224,32);
+}
+void nx_title(unsigned addr){
+    if(nx_newer)return;
+    // Replace only the lettering of the 144 x 16 tile strip in the title
+    // OBJ sheet. The original sprites still handle selection and sliding.
+    static const u8 letters[][7]={
+        {17,27,21,21,17,17,17},{0,0,17,17,17,19,13},{12,4,4,4,4,4,14},
+        {4,4,31,4,4,5,2},{4,0,12,4,4,4,14},{0,30,17,17,30,16,16},
+        {12,4,4,4,4,4,14},{0,0,14,1,15,17,15},{0,17,17,15,1,17,14},
+        {0,0,14,17,31,16,15},{0,0,22,25,16,16,16}
+    };
+    u8 *dst=(u8*)addr+0x4e*32;
+    u8 px[16][144]={0};
+    for(int k=0;k<11;k++)for(int j=0;j<7;j++)for(int i=0;i<5;i++){
+        if(!(letters[k][j]&(16>>i)))continue;
+        int x=2+k*13+i*2,y=1+j*2;
+        for(int v=y-1;v<=y+2;v++)for(int u=x-1;u<=x+3;u++)
+            if(!px[v][u])px[v][u]=1;
+        for(int v=y;v<=y+1;v++)for(int u=x;u<=x+2;u++)px[v][u]=2;
+    }
+    for(int y=0;y<16;y++)for(int x=0;x<144;x+=2)
+        dst[(y/8)*1024+(x/8)*32+y%8*4+x%8/2]=px[y][x]|(px[y][x+1]<<4);
+}
 int nx_pair(void){return host(10,0,0,0);}
 void nx_marker(int x,int y){host(12,(u32)x,(u32)y,0);}
 extern int gCurrentSlot,gLinkSessionKind;
@@ -48,7 +97,9 @@ int nx_search(u32 lan,u32 luigi,u32 cancel){
 uint16_t nx_split_tiles[SPLIT_TILES];
 int16_t nx_sprite_x[128];
 u32 nx_castle_bg[2];
-static u32 scroll[5];
+#include "newer_ui.inc"
+#include "newer_tables.inc"
+static u32 scroll[10];
 void nx_lines(const void *bg1,const void *bg3){
     scroll[0]=(u32)bg1;
     scroll[1]=(u32)bg3;
@@ -62,7 +113,15 @@ void nx_frame(void){
     scroll[2]=nx_course && nx_match==1?(u32)nx_split_tiles:0;
     scroll[3]=nx_course && nx_wide?(u32)nx_sprite_x:0;
     scroll[4]=nx_course && (u32)gCurrentSlot<2 && nx_castle_bg[gCurrentSlot];
+    scroll[5]=nx_course && nx_party?nx_party<<24|nx_lives[1]|nx_lives[2]<<8|nx_lives[3]<<16|
+        (nx_dead<<27)|(nx_boss<<31)|((gLivesRemaining[0]==0)<<7):0;
+    scroll[6]=(u32)life_tiles;
+    scroll[7]=(gLivesRemaining[0]&127)|(nx_boss<<7);
+    scroll[8]=nx_newer|(panel_mode<<1);
+    scroll[9]=(u32)panels;
+    for(unsigned i=0;i<4;i++)scroll[7]|=nx_roster[i]<<(8+2*i)|((nx_dying[i]!=0)<<(16+i));
     nx_keys=host(1,(u32)&nx_touch,nx_course,(u32)scroll);
+    if(nx_party && nx_course)host(15,(u32)nx_pads,nx_party,0);
     nx_wide=(nx_keys>>16)&1;
     nx_margin=nx_wide?(nx_match==1?SPLIT_MARGIN:43):0;
     nx_second=nx_keys>>20;
@@ -215,6 +274,9 @@ static void archives(void){
     memset(base,0,0x100000);
 }
 void game_start(void){
+    nx_newer=((u32*)nx_rom)[19]==3149*8;
+    extern void nx_map_icons(void);
+    if(nx_newer)nx_map_icons();
     archives();
     memset(save,255,sizeof save);
     // OSSystemWork reset parameter selects the main or minigame entry point.
@@ -225,6 +287,7 @@ void game_start(void){
     extern void (*ctors_start[])(void),(*ctors_end[])(void);
     for(void (**fn)(void)=ctors_start;fn<ctors_end;fn++)(*fn)();
 #endif
+    if(nx_newer)newer_tables();
     nx_log("Starting game",0);
     extern void _Z29InitOsCardCallbackAndMainHeapv(void);
     _Z29InitOsCardCallbackAndMainHeapv();

@@ -18,8 +18,11 @@ static const struct { const char *key,*name; int min,max,step; } rows[]={
     {"level_hud","Level HUD",0,1,1},
     {"item_button","Reserve item",0,2,1},
     {"star_coins","Star Coins",0,1,1},
-    {"lives","Lives",0,1,1}
+    {"lives","Lives",0,1,1},
+    {"mod","Game",0,1,1}
 };
+bool newer_active;
+const char *mod_status;
 int option[OPTION_COUNT]={4,0,0,0,0,1,0,1,100,100,100,0,1,0,1,1};
 int fps,selection;
 bool menu,course_active;
@@ -34,7 +37,7 @@ void settings_load(void){
     int v;
     while(fgets(line,sizeof line,f)){
         if(sscanf(line,"%39[^=]=%d",key,&v)!=2)continue;
-        for(int i=0;i<OPTION_COUNT;i++)
+        for(int i=0;i<MOD;i++)
             if(!strcmp(rows[i].key,key)&&v>=rows[i].min&&v<=rows[i].max)option[i]=v;
     }
     fclose(f);
@@ -42,11 +45,12 @@ void settings_load(void){
 bool settings_save(void){
     FILE *f=fopen(file,"w");
     if(!f)return false;
-    for(int i=0;i<OPTION_COUNT;i++)fprintf(f,"%s=%d\n",rows[i].key,option[i]);
+    for(int i=0;i<MOD;i++)fprintf(f,"%s=%d\n",rows[i].key,option[i]);
     bool ok=!ferror(f);
     return fclose(f)==0 && ok;
 }
 void settings_change(int d){
+    mod_status=NULL;
     int i=selection;
     int v=option[i]+d*rows[i].step;
     option[i]=v>rows[i].max?rows[i].min:v<rows[i].min?rows[i].max:v;
@@ -68,11 +72,12 @@ static const struct {const char *name; int count; int ids[9];} tabs[]={
     {"Display",7,{SCALE,LAYOUT,WIDE,HUD,GAP,SWAP,FILTER}},
     {"Audio",3,{MASTER,MUSIC,EFFECTS}},
     {"Controls & HUD",5,{FPS,CORNER,STARS,LIVES,SKIP}},
-    {"Controller",1,{ITEM}}
+    {"Controller",1,{ITEM}},
+    {"Mods",1,{MOD}}
 };
 static const char *names[]={"3D resolution","Screen layout","Screen spacing","Swap screens","Screen filtering",
     "FPS counter","FPS counter position","Automatic frame skip","Master volume","Music volume","Sound effects volume",
-    "Level widescreen","Level HUD","Use reserve item","Star Coins","Lives"};
+    "Level widescreen","Level HUD","Use reserve item","Star Coins","Lives","Game"};
 static const char *details[]={
     "Internal resolution for deko3d polygons","Arrange the two DS displays outside widescreen levels",
     "Space between stacked screens","Reverse the displays in DS layouts","Choose how the final image is scaled",
@@ -80,11 +85,11 @@ static const char *details[]={
     "All game audio","Background music and jingles","Actions, voices and menu sounds",
     "Fill the screen in levels with a wider camera","Show the reserve item and counters in widescreen",
     "Replaces the selected shortcut during levels","Include collected coins in the level HUD",
-    "Include remaining lives in the level HUD"
+    "Include remaining lives in the level HUD","Left / Right to choose, A to restart"
 };
 int page;
 void settings_page(int d){
-    page=(page+4+d)%4;
+    page=(page+5+d)%5;
     selection=tabs[page].ids[0];
 }
 static int current_row(void){
@@ -154,6 +159,35 @@ static void label(int x,int y,int size,uint32_t c,const char *s,bool center){
 }
 #endif
 static const uint32_t white=0xf2f7ffff,muted=0x9cadbdff,accent=0x79efd1ff;
+int characters[4];
+int multiplayer_panel,multiplayer_choice,adventure_count=4,connected_pads;
+static void draw_multiplayer(void){
+    static const char *names[]={"Mario","Luigi","Waluigi","Wario"};
+    static const uint32_t colors[]={0xff655fff,0x68e88bff,0xbc93ffff,0xffd85aff};
+
+    label(640,152,42,white,"Adventure",true);
+    label(640,193,21,muted,"Shared screen   /   Mario leads the adventure",true);
+    {
+        char line[64];
+        snprintf(line,sizeof line,"<    %d players    >",adventure_count);
+        label(640,263,29,accent,line,true);
+        for(int i=0;i<4;i++){
+            int x=192+228*i;
+            bool enabled=i<adventure_count;
+            if(i==multiplayer_choice)box(x-3,301,218,168,18,accent);
+            box(x,304,212,162,16,enabled?0x223447ff:0x182535ff);
+            box(x+22,323,168,5,2,enabled?colors[characters[i]]:0x394550ff);
+            snprintf(line,sizeof line,"P%d",i+1);
+            label(x+106,369,23,enabled?white:muted,line,true);
+            label(x+106,407,29,enabled?colors[characters[i]]:muted,names[characters[i]],true);
+            label(x+106,444,18,enabled && (connected_pads>>i&1)?accent:muted,
+                  !enabled?"Inactive":(connected_pads>>i&1)?"Connected":"Waiting",true);
+        }
+        label(640,526,22,white,"Y   Next player       Up / Down   Character       X   Controller setup",true);
+    }
+    box(190,559,900,1,0,0x364459ff);
+    label(640,607,22,white,"Left / Right   Players       B   Back       A   Choose file",true);
+}
 static const char *value_text(int i,char *s){
     static const char *layouts[]={"Top large","Bottom large","Stacked","Top only","Bottom only"};
     static const char *corners[]={"Top left","Top right","Bottom left","Bottom right"};
@@ -166,6 +200,7 @@ static const char *value_text(int i,char *s){
     case FILTER:return v?"Linear":"Nearest";
     case CORNER:return corners[v];
     case ITEM:return buttons[v];
+    case MOD:return v?"Newer DS 1.19":"Vanilla";
     case MASTER:case MUSIC:case EFFECTS:snprintf(s,40,"%d%%",v);return s;
     default:return v?"On":"Off";
     }
@@ -184,10 +219,11 @@ void settings_draw(uint32_t *pixels){
     box(124,77,1032,580,25,0x090d18da);
     box(128,69,1024,578,24,0x35485fff);
     box(129,70,1022,576,23,0x111b2bff);
+    if(multiplayer_panel){draw_multiplayer();return;}
     label(163,138,42,white,"Settings",false);
     box(162,162,956,1,0,0x364459ff);
     box(392,187,1,381,0,0x364459ff);
-    for(int i=0;i<4;i++){
+    for(int i=0;i<5;i++){
         int y=199+44*i;
         if(i==page){
             box(162,y,208,40,12,0x243b4aff);
@@ -225,6 +261,14 @@ void settings_draw(uint32_t *pixels){
             label(1073,y+37,19,accent,">",false);
         }
     }
+    if(selection==MOD){
+        label(430,342,22,accent,newer_active?"Playing Newer DS 1.19":"Playing Vanilla",false);
+        label(430,387,19,white,"Newer DS is experimental. Courses and maps use the",false);
+        label(430,415,19,white,"native engine. Custom mechanics may differ or be missing.",false);
+        label(430,453,18,muted,"Separate saves. Use Vanilla for LAN play.",false);
+        label(430,494,18,white,"Restarting discards unsaved progress. B cancels.",false);
+        if(mod_status)label(430,544,18,accent,mod_status,false);
+    }
     if(n>5){
         box(1126,234,3,329,0,0x364459ff);
         box(1126,234+start*329/n,3,5*329/n,0,accent);
@@ -232,6 +276,6 @@ void settings_draw(uint32_t *pixels){
     box(162,583,956,1,0,0x364459ff);
     label(163,617,19,muted,"L / R   Tabs",false);
     label(418,617,19,muted,"D-pad   Navigate",false);
-    label(649,617,19,muted,"A   Change",false);
+    label(649,617,19,muted,selection==MOD?"A   Restart":"A   Change",false);
     label(907,617,19,accent,"B   Resume",false);
 }

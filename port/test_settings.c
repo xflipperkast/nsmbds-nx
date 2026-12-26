@@ -6,7 +6,7 @@
 int main(void){
  static uint32_t panel[PANEL_W*PANEL_H];
  menu=true;
- for(int i=0;i<4;i++){
+ for(int i=0;i<5;i++){
     int first=selection;
     settings_move(1);settings_move(-1);
     assert(selection==first);

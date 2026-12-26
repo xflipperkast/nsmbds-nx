@@ -21,6 +21,13 @@ static int save_fd, mini, pause_test, item_test,vs_test;
 static unsigned paired,course_frames,last_course_tick,visible_ticks,hidden_ticks,rounds;
 static unsigned startup,arena;
 static unsigned sprite_edges;
+static unsigned adventure;
+static int newer_test;
+extern unsigned nx_party;
+extern void *nx_players[4];
+extern int nx_party_y[4];
+extern int nx_party_probe(unsigned);
+static int baseline_y[4];
 static char **args;
 static void check_castle_background(const FrameSnapshot *f){
     // Sample World 1-1 at the old swap boundary. The left 43 pixels still
@@ -74,6 +81,23 @@ static void check_wide_sprites(void){
 }
 int Abs(int n){return abs(n);}
 unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
+    if(event==13){
+        if(adventure==2){((unsigned*)a)[1]=3;((unsigned*)a)[3]=1;}
+        return adventure?adventure:1;
+    }
+    if(event==15){
+        if(b!=adventure || b>4)_Exit(40);
+        unsigned *keys=(unsigned*)a;
+        for(unsigned i=1;i<b;i++){
+            unsigned start=3180+i*70;
+            keys[i]=frames>=start && frames<start+25;
+            if(frames==start)memcpy(baseline_y,nx_party_y,sizeof baseline_y);
+            if(frames==start+16)for(unsigned j=0;j<b;j++){
+                int moved=abs(nx_party_y[j]-baseline_y[j])>8*4096;
+                if(moved!=(j==i))_Exit(45);
+            }
+        }
+    }
     if(event==10)return 1;
     if(event==9){
         if(c || !vs_test || a!=(vs_test!=1) || b!=(vs_test==3))_Exit(20);
@@ -152,7 +176,7 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
         if(vs_test){
             if(frames>=limit)_Exit(22);
             if(!paired){
-                if(frames==210 || (vs_test>1 && frames==510) || (vs_test==3 && frames==630))return 128;
+                if(frames==210 || frames==460 || (vs_test>1 && frames==630) || (vs_test==3 && frames==750))return 128;
                 return frames>=300 && frames!=420 && frames%120==60;
             }
             unsigned t=frames-paired;
@@ -219,6 +243,18 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
             }
             return keys|((vs_test==1 && b)?65536:0);
         }
+        if(adventure && frames==3180){
+            if(nx_party!=adventure || !wide_course)_Exit(41);
+            for(unsigned i=0;i<adventure;i++){
+                if(!nx_players[i])_Exit(42);
+                for(unsigned j=0;j<i;j++)if(nx_players[i]==nx_players[j])_Exit(43);
+            }
+            if(gx3d_displayed()->polygon_count<300*adventure)_Exit(44);
+        }
+        if(adventure==4 && frames>=3430 && frames<3490){
+            int failure=nx_party_probe(frames-300);
+            if(failure)_Exit(failure);
+        }
         if(frames>=limit){
             if(!mini && gpu_enabled && getenv("NSMB_WIDE_TEST") && frames>=3600 && !(sprite_edges&2))_Exit(34);
             if(mini && (!startup || !(IO32(0)&8) || !gx3d_displayed()->polygon_count))_Exit(8);
@@ -248,7 +284,29 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
             if(frames==3260 && GetSlotStoredPower(0)!=0)_Exit(15);
             return 0;
         }
-        if(frames>2340 && frames<2440)return 16;
+        if(newer_test){
+            // Hold the title long enough to see the runners, then open a fresh file.
+            if(frames==420 && (video_snapshot()->newer_mode!=13 || !gx3d_displayed()->polygon_count))_Exit(73);
+            if(frames<600)return 0;
+            if(frames==720)return 16;
+            if(frames==840)return 32;
+            if(frames>610 && frames<960){
+                if(frames==780 && video_snapshot()->newer_mode!=5)_Exit(71);
+                return 0;
+            }
+            if(frames==1320 && video_snapshot()->newer_mode!=15)_Exit(74);
+            if(frames==3000 && video_snapshot()->newer_mode!=7)_Exit(72);
+            if(frames>2760 && frames<2860)return 16;
+            if(frames==4530)return 4;
+            if(frames==4560 && video_snapshot()->newer_mode!=9)_Exit(70);
+            if(frames>=3800)return 0; // Stay on the map after death instead of entering 1-1 again.
+            if(frames==1080 && video_snapshot()->newer_mode!=15)_Exit(75);
+            if(frames<=3300)return frames%60<4;
+        }
+        if(adventure && frames<240)return frames>=210 && frames<=214?128:0;
+        if(adventure && frames>=3040)return wide_course<<16;
+        if(adventure && frames>2640 && frames<2780)return 16;
+        if(!adventure && frames>2340 && frames<2440)return 16;
         if(pause_test){
             if(frames==3450 || frames==3630)return 8;
             if(frames>3450 && frames<3650)return 0;
@@ -263,6 +321,10 @@ int main(int argc,char**argv){
     if(argc>2)limit=atoi(argv[2]);
     args=argv;
     mini=argc>3 && !strcmp(argv[3],"mini");
+    if(argc>4 && !strcmp(argv[3],"adventure")){
+        adventure=atoi(argv[4]);
+        if(adventure<2 || adventure>4 || limit<3500)return 40;
+    }
     if(argc>3)vs_test=!strcmp(argv[3],"split")?1:!strcmp(argv[3],"host")?2:!strcmp(argv[3],"join")?3:0;
     if(vs_test==1 && getenv("NSMB_TEST_ARENA")){
         arena=atoi(getenv("NSMB_TEST_ARENA"));
@@ -274,9 +336,11 @@ int main(int argc,char**argv){
     save_fd=startup?atoi(argv[4]):memfd_create("nsmb-test",0);
     if(save_fd<0)return 5;
     void*base=(void*)0x82000000u;
-    if(mmap(base,0x18000000,3,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE,-1,0)!=base)return 2;
+    newer_test=getenv("NSMB_NEWER_TEST")!=NULL;
+    if(mmap(base,0x1a000000,3,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE,-1,0)!=base)return 2;
     FILE*f=fopen(argv[1],"rb");
-    if(!f || fread((void*)0x98000000u,1,33554432,f)!=33554432)return 3;
+    size_t bytes=newer_test?67108864:33554432;
+    if(!f || fread((void*)0x98000000u,1,bytes,f)!=bytes)return 3;
     fclose(f);
     gx3d_init();
     gpu_enabled=getenv("NSMB_BATCH_TEST")!=NULL;

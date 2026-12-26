@@ -17,12 +17,19 @@ uint8_t *g_vram_banks=(uint8_t*)0x86800000u;
 static FrameSnapshot frame;
 const uint16_t *split_tiles;
 void video_lines(unsigned course,const uint32_t *scroll){
+    frame.newer_mode=scroll[8];
+    frame.newer_panels=(const uint16_t*)(uintptr_t)scroll[9];
     split_tiles=course?(const uint16_t*)(uintptr_t)scroll[2]:NULL;
     if(course && scroll[3])memcpy(frame.sprite_x,(const void*)(uintptr_t)scroll[3],sizeof frame.sprite_x);
     else memset(frame.sprite_x,0,sizeof frame.sprite_x);
     frame.scroll1=course && scroll[0];
     frame.scroll3=course && scroll[1];
     frame.castle_bg=course && scroll[4];
+    frame.party_lives=course?scroll[5]:0;
+    if(frame.party_lives){
+        memcpy(frame.life_tiles,(void*)(uintptr_t)scroll[6],sizeof frame.life_tiles);
+        frame.party_icons=scroll[7];
+    }
     if(frame.scroll1)memcpy(frame.line1,(void*)(uintptr_t)scroll[0],sizeof frame.line1);
     if(frame.scroll3)memcpy(frame.line3,(void*)(uintptr_t)scroll[1],sizeof frame.line3);
 }
@@ -95,6 +102,9 @@ uint32_t *video_frame(void){
     memcpy(frame.palette,(void*)0x85000000,sizeof frame.palette);
     memcpy(frame.oam,(void*)0x87000000,sizeof frame.oam);
     memcpy(frame.vramcnt,frame.io+0x240,10);
+    if(frame.newer_mode && (frame.io[0x1003]&128) && frame.vramcnt[3]==0x84)
+        frame.vramcnt[9]=0x83;
+    if(frame.newer_mode==3 || frame.newer_mode==13)frame.io[1]&=~16;
     memcpy(frame.vram,g_vram_banks,sizeof frame.vram);
 #ifdef __SWITCH__
     static Gx3dFrame empty;
@@ -114,6 +124,15 @@ uint32_t *video_frame(void){
     for(int i=0;i<n;i++)wake(&workers[i].start);
     draw_rows(0,192/(n+1));
     for(int i=0;i<n;i++)wait_signal(&workers[i].done);
+    if(!gpu_frame && frame.newer_mode>1){
+        for(int i=0;i<256*192*2;i++){
+            unsigned c=frame.newer_panels[i];
+            if(c&32768){
+                unsigned rgb=(c&31)|((c&992)<<3)|((c&31744)<<6);
+                screens[i/(256*192)][i%(256*192)]=0xff000000|(rgb<<3)|((rgb>>2)&0x070707);
+            }
+        }
+    }
     return screens[0];
 #endif
 }

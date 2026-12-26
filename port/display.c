@@ -126,6 +126,10 @@ static void draw_scene(int slot,bool capture){
             GpuVertex v=batch.vertices[6+i];
             v.s*=1280.f/256;v.t*=(split?360.f:720.f)/192;
             v.bright=split?(0x80000000u|(split_eye<<16)):option[STARS]|(option[LIVES]<<1);
+            if(!split && option[LIVES] && f->party_lives){
+                v.bright|=4;
+                v.kind=f->party_lives;
+            }
             if(split){
                 v.format=batch.width;
                 v.attr=SPLIT_TOP;
@@ -263,11 +267,19 @@ static void draw_scene(int slot,bool capture){
         scale_screen(slot,batch.top?1:0,&target,sub);
     }
     if(hud && !split){
+        if(f->party_lives && option[LIVES]){
+            const unsigned at=LAYER_BYTES-4096;
+            u8 *data=(u8*)dkMemBlockGetCpuAddr(upload)+at;
+            memcpy(data,f->life_tiles,sizeof f->life_tiles);
+            memcpy(data+2048,&f->party_icons,4);
+            dkCmdBufBindStorageBuffer(cmd,DkStage_Fragment,1,dkMemBlockGetGpuAddr(upload)+at,4096);
+        }
         dkCmdBufBarrier(cmd,DkBarrier_Full,DkInvalidateFlags_Image);
         pipeline[1]=&hud_shader;
         dkCmdBufBindShaders(cmd,DkStageFlag_GraphicsMask,pipeline,2);
         viewport((DkImageRect){0,0,0,1280,720,1});
-        const DkScissor clips[]={{16,0,190,68},{1072,0,208,68},{1144,592,136,128}};
+        bool party=f->party_lives && option[LIVES];
+        const DkScissor clips[]={{16,0,222,party?246:68},{1072,0,208,68},{1144,592,136,128}};
         for(int i=0;i<3;i++){
             dkCmdBufSetScissors(cmd,0,&clips[i],1);
             dkCmdBufDraw(cmd,DkPrimitive_Triangles,3,1,batch.count,0);
@@ -326,7 +338,7 @@ static void overlay(int slot){
         int y=option[CORNER]&2?676:12;
         if(fullscreen_course()){
             if(option[CORNER]&1)x-=hud&&y>500?130:0;
-            if(hud && y<100)y=72;
+            if(hud && y<100)y=video_snapshot()->party_lives && x<256?252:72;
         }else if(versus_mode==1 && course_active){x=12;y=312;}
         else if(option[LAYOUT]<2 && !(option[CORNER]&1))x=972;
         static int previous=-1;

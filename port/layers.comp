@@ -188,6 +188,11 @@ void main(){
             if(poly)upper=c|(a<<24);else lower=c;
         }
     }
+    int panels=word(0x2618);
+    if(panels!=0 && uint(x)<256u){
+        int c=halfword(panels+2*(engine*49152+y*256+x));
+        if(c>=32768){lower=rgb(c);upper=lower|int(0xff000000u);}
+    }
     if(engine!=0){
         int m=reg(108);
         if((m>>14)==1||(m>>14)==2)lower=fade(lower,(m>>14)==1?2:3,min(16,m&31));

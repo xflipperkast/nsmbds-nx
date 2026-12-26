@@ -2,6 +2,12 @@
 
 ## Build
 
+For Adventure, install `xdelta3` and place the supplied `Wario and Waluigi models.xdelta` in `decomp/extract/` beside the unmodified ROM. Both builds and host tests decode the patch in memory and extract only the body and head models, life icons and their palette. Only the original ROM and the resulting NRO go on the Switch.
+
+For optional Newer DS support, leave `a2ddba012e5c3c2096d0be57cc273be5.xdelta` in `decomp/extract/newer/data/patches/` or `decomp/extract/newer patches/`. The build verifies it and copies it to `Mods/NewerDS.xdelta`. The loader accepts the USA 1.19 output only. Native UI and course adaptations reference the [Newer Team source](https://github.com/Newer-Team/NewerSMBDS/tree/26fa83495f5942e8bf0a6b51a7a571f3ad16f782/Assembly). The VCDIFF decoder is adapted from the supplied MKDS Switch project. Host patch tests require zlib development headers.
+
+To compare a Switch run with the independently patched image, enter Newer World 1-1 first, exit the NRO and copy its log. Run `python3 port/verify_newer.py build/newer-reference-1.19.nds build/switch028.log`. The check covers the number of matching mounted file ranges, player animations, opening tiles, world file table, mounted course and sound archive, theme number and four decoded graphics buffers. It does not validate audio playback or compare the entire DS address space.
+
 The settings overlay uses the console's shared standard font. Install the devkitPro Switch portlibs for FreeType, HarfBuzz, libpng, bzip2 and zlib.
 
 Use Linux or WSL with Python 3, Ninja and devkitPro's Switch toolchain including libnx, deko3d, elf2nro and nacptool. The installed devkitA64 GCC must support `-mabi=ilp32`. Put your dump at `decomp/extract/baserom_nsmb_usa.nds` and run from the project root.
