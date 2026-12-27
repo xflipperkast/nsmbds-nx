@@ -33,28 +33,41 @@ The port writes `nsmb.sav` (8 KiB), a previous-save backup `nsmb.bak`, and `NSMB
 
 Version 0.1.1 adds stereo sound from the external ROM. When updating from 0.1.0, replace only the NRO and relaunch the game. Check for music on the title screen and sound effects when moving the menu cursor or jumping. If the game stays silent, exit with **Plus and Minus** and check the log for `stereo audio started`, `first nonzero audio submitted` or an `audout` error.
 
-## Level Editor (Vanilla, v0.1.40)
+## Level Editor (Vanilla, v0.1.44)
 
 Press **X** on the Vanilla title menu or tap the gold pencil button. Choose a slot with the D-pad and use L / R to turn pages. **A** opens the grid, **Plus** plays a saved course and **B** returns to the title. The 11 pages hold 99 courses in total.
 
-The top toolbar has two pages. Tap **1/2** or **2/2** to change pages. Drag a part straight from the toolbar and release it over the grid to place one copy. Tap a part and draw on the grid to paint several copies. The highlighted part stays selected. The preview uses stills from the game's scenery and objects. Play mode runs the native animations, physics and camera.
+Tap the page counter to cycle through five toolbar pages. Drag a part straight from the toolbar and release it over the grid to place one copy. Tap a part and draw on the grid to paint several copies. The highlighted part stays selected. The preview uses stills from the game's scenery and objects. Play mode runs the native animations, physics and camera.
 
 | While editing | Action |
 | --- | --- |
 | D-pad or left stick | Move the cursor |
 | Right stick left / right | Scroll 16 columns |
+| Click right stick | Edit block contents, link a pipe or open a destination room |
+| Click left stick or tap Exit | Return to the title. Unsaved drafts offer Save and exit, Exit without saving or Keep editing |
 | A / B | Paint / erase. Hold while moving to draw a line |
 | Touch | Drag on the grid to paint, or on the bar below it to scroll |
 | X | Open the tool palette, including Start and Goal |
 | L / R | Cycle tools |
-| Y | Change theme, width, timer or starting power, save a copy, reset the layout or go back to the library |
+| Y | Switch rooms, change theme, width, timer or starting power, save a copy, reset the layout or go back to the library |
 | ZL / ZR | Undo / redo |
 | Minus | Save the current slot. An asterisk marks unsaved edits |
 | Plus | Test the current draft without saving |
 
-During play, press **Minus** to return to the draft. Finishing the course or losing a life also returns to the grid after the game reloads. Playtesting uses one player and does not write campaign saves. Save your draft before closing the app.
+During play, press **Minus** to return to the draft. The editor displays the grid while the native engine resets in the background. Finishing the course or dying before a checkpoint also returns to the grid. Place up to two checkpoints just above solid ground in Main. Dying after activation restarts at the last checkpoint. Playtesting uses one player and does not write campaign saves. Save your draft before closing the app.
 
-Each course has one 20-row room, 48 to 224 columns wide, with 42 Vanilla scenery presets. Changing width repositions the goal. Leave two clear tiles for the player, a clear pole and a flat exit runway. Pipes occupy two columns and three rows and have no warp destination. The editor checks space and actor limits before launch. The engine cannot load Cheep Cheeps together with Dry Bones or Thwomps in one room.
+- Page 4 includes **Move**. Tap a part or press A to pick it up, then tap an empty destination or press A to drop it. B cancels. Undo reverses the whole move. Use Start and Goal to move those markers.
+- For slopes, choose Grassland or Hills. Place a steep or gentle slope on a row of Ground, then paint Ground against the high end. The editor adds the supporting collision tiles at play time.
+- Page 5 includes seven loose power-ups and two moving lifts. Lifts are three tiles wide and travel four tiles up or to the right. Leave space for their paths.
+- Loose Super Stars bounce and can be collected on contact. Stars from blocks and loose Stars use the same invincibility timer and cycling colors.
+
+Each course has three 20-row rooms, each 48 to 224 columns wide, with 42 Vanilla scenery presets. Use **Y → Room** and left or right to edit Main, Underground or Cloud. Changing width repositions the goal. Leave two clear tiles for the player, a clear pole and a flat exit runway. The engine cannot load Cheep Cheeps together with Dry Bones or Thwomps in one room.
+
+- A regular Pipe is solid until linked. In Main, point to any part of it and click the right stick or tap the bottom-left tool name to connect it to Underground and edit that room. Pipes fit a 2 × 3 space and slide up over the floor when placed. Erase any part to remove the whole pipe.
+- In Main, place one **Warp pipe** for Underground and one **Sky vine** for Cloud. Leave the vine column clear. Press Down on the pipe or climb the vine to travel. In either bonus room, move the return pipe with Goal and press Down on it to return.
+- Press **A** again with the matching tool selected to open a placed link or edit a block. For a block, choose a reward and press **A** to confirm. **B** cancels.
+- Place up to three Star Coins across the whole course. Flowers, bushes, decorative mushrooms and fences use the Grassland and Hills tilesets.
+- Point at a placed question block or brick and click the right stick or tap the bottom-left tool name. Both accept a coin, adaptive Mushroom / Fire, Fire Flower, Super Star, 1-Up, Mini Mushroom, Mega Mushroom, Blue Shell, five coins, a vine or multiple coin hits. Bricks can also be empty. A vine inside a block is separate from the Sky vine room link.
 
 Courses live in `Levels/01.nxl` through `Levels/99.nxl` next to the NRO. Saving again keeps the previous version as a `.bak`. Back up this folder with your saves. Custom courses use the installed ROM for scenery and never replace its levels.
 

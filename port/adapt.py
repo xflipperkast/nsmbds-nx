@@ -107,7 +107,7 @@ extern "C" void nx_title_reset(),nx_title_frame(unsigned);
     if str(p)=='src/ov000/reactive_object.cpp':
         a='    createdObject = CreateWithStartValuesAs<BumpingBlock>(PROCESS_KIND_CONTENT_BLOCK,'
         assert s.count(a)==1
-        s='extern "C" int nx_block(int,int,int);\n'+s.replace(a,'    tileCode=nx_block(posX,posY,tileCode);\n'+a)
+        s='extern "C" unsigned nx_custom;\nextern "C" int nx_block(int,int,int);\n'+s.replace(a,'    tileCode=nx_block(posX,posY,tileCode);\n    if(nx_custom && tileCode==4)tableKind=1;\n'+a)
     if p.name=='slot_player.cpp':
         a='void SlotPlayer::RemoveLifeAndStartAction() {'
         s='extern "C" unsigned nx_lost,nx_custom;\n'+s.replace(a,a+'\n    if(nx_custom)nx_lost=1;')
@@ -915,8 +915,14 @@ extern "C" void nx_test_drop(){
             kind='gProcessKindsByKindIndex['+index+']'
             a='if ('+kind+' == 0x145)'
             s=s.replace(a,f'if(nx_newer && {index}<20 && {index}!=6 && {index}!=18)return NULL;\n    if ((!nx_newer || {index}!=18) && {kind} == 0x145)')
-            s=s.replace('CreateWithStartValues('+kind+',',
-                        f'CreateWithStartValues(nx_newer && {index}==6?PROCESS_KIND_TITLE_KOOPAJR:nx_newer && {index}==18?0x14d:{kind},')
+            # Both modes share the spawn call. Compose the overrides together
+            # so adding an editor option cannot silently disable Newer's actors.
+            call='CreateWithStartValues('+kind+','
+            assert s.count(call)==1, call
+            selected=f'nx_newer && {index}==6?PROCESS_KIND_TITLE_KOOPAJR:nx_newer && {index}==18?0x14d:{kind}'
+            if index=='entry->mKindIndex':
+                selected='nx_custom && entry->mKindIndex==148 && (entry->mCreationParam & 0x11000000)?PROCESS_KIND_CONTENT_OBJECT:'+selected
+            s=s.replace(call,'CreateWithStartValues('+selected+',')
     if p.name=='course_scene_course_setup.cpp' and 'LoadFileTableToObjVramOnce(10);' in s:
         # Host-only fixtures start next to an object in a real course.
         a='SetSlotEntryById(gStartEntrySetup.mEntryIds[0], 0);'

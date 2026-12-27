@@ -28,6 +28,10 @@ GpuBatch batch;
 bool gpu_enabled, gpu_frame;
 bool wide_course,split_course;
 
+static uint32_t toon_rgb(uint16_t c) {
+    return (c&31)*255/31 | (((c>>5)&31)*255/31)<<8 | (((c>>10)&31)*255/31)<<16;
+}
+
 static const uint32_t *texture(const VramMap *map, const uint8_t *vram, uint32_t teximage, uint32_t pltt) {
     if (!(teximage & (7u << 26))) return NULL;
     uint32_t key = teximage & 0x3fffffff;
@@ -95,7 +99,7 @@ static uint32_t sample(const uint32_t *tex, uint32_t teximage, float s, float t)
     return tex[v * w + u];
 }
 
-static void raster_triangle(const V *a, const V *b, const V *c, const GxPolygon *p, const uint32_t *tex,
+static void raster_triangle(const Gx3dFrame *frame, const V *a, const V *b, const V *c, const GxPolygon *p, const uint32_t *tex,
                             uint32_t *out, bool translucent_pass, int first, int end) {
     float area = (b->x - a->x) * (c->y - a->y) - (b->y - a->y) * (c->x - a->x);
     if (fabsf(area) < 1e-6f) return;
@@ -129,6 +133,11 @@ static void raster_triangle(const V *a, const V *b, const V *c, const GxPolygon 
             float g = k0 * a->g + k1 * b->g + k2 * c->g;
             float bl = k0 * a->b + k1 * b->b + k2 * c->b;
             uint32_t cr = (uint32_t) (r * 255 / 31), cg = (uint32_t) (g * 255 / 31), cb = (uint32_t) (bl * 255 / 31);
+            if(mode==2 && !(frame->disp3dcnt&2)){
+                unsigned index=(unsigned)fminf(31.f,fmaxf(0.f,r+0.0001f));
+                uint32_t rgb=toon_rgb(frame->toon_table[index]);
+                cr=rgb&255; cg=(rgb>>8)&255; cb=rgb>>16;
+            }
             uint32_t ca = alpha;
             if (tex) {
                 float s = k0 * a->s + k1 * b->s + k2 * c->s, t = k0 * a->t + k1 * b->t + k2 * c->t;
@@ -298,6 +307,9 @@ bool batch_prepare(const Gx3dFrame *g, bool top, uint16_t brightness) {
     batch.width=render_width(top);
     if(texture_overflow)return false;
     batch.used=texel_cursor;
+    // All screen layers and decoded textures are multiples of 32 texels.
+    // The upper half of bright carries the table offset in 32-texel units.
+    unsigned toon_base=0;
     for(int k=0;k<3;k++){
         for(int i=0;i<3;i++){
             float s=i==1?2:0, t=i==2?2:0;
@@ -318,6 +330,15 @@ bool batch_prepare(const Gx3dFrame *g, bool top, uint16_t brightness) {
             unsigned a=(p->attr>>16)&31, fmt=(p->teximage>>26)&7;
             if(!a)a=31;
             if((a<31 || fmt==1 || fmt==6)!=pass)continue;
+            unsigned light=brightness;
+            if((p->attr&48)==32 && !(g->disp3dcnt&2)){
+                if(!toon_base){
+                    if(batch.used>MAX_TEXELS-32 || (batch.used&31))return false;
+                    toon_base=batch.used;
+                    for(unsigned j=0;j<32;j++)batch.pixels[batch.used++]=toon_rgb(g->toon_table[j]);
+                }
+                light|=(toon_base>>5)<<16;
+            }
             const uint8_t *vp=p->viewport;
             float width=(vp[2]-vp[0]+1)/256.f, height=(vp[3]-vp[1]+1)/192.f;
             GpuVertex v[4];
@@ -329,7 +350,7 @@ bool batch_prepare(const Gx3dFrame *g, bool top, uint16_t brightness) {
                     height*src->y/4096.f+(height+vp[1]/96.f-1)*w,
                     src->z/4096.f,w,src->s/16.f,src->t/16.f,
                     (src->r*255u/31) | (src->g*255u/31)<<8 | (src->b*255u/31)<<16 | (a*255u/31)<<24,
-                    p->attr,s_textures[i]?p->teximage:0,offsets[i],brightness,0};
+                    p->attr,s_textures[i]?p->teximage:0,offsets[i],light,0};
                 v[k].x*=256.f/batch.width;
             }
             if(pass && p->count==4 && particle_grid(v,g->polygon_count-i-1))continue;
@@ -379,7 +400,7 @@ void soft3d_render_rows(const Gx3dFrame *frame, uint32_t *out, int first, int en
                 c->w = 1.0f / w;
             }
             for (int k = 1; k + 1 < n; k++) {
-                raster_triangle(&clipped[0], &clipped[k], &clipped[k + 1], p, tex, out, pass == 1, first, end);
+                raster_triangle(frame, &clipped[0], &clipped[k], &clipped[k + 1], p, tex, out, pass == 1, first, end);
             }
         }
     }

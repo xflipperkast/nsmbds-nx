@@ -12,6 +12,15 @@ static void landscape(int theme,int x,int y,int w,int h,int offset){
     }
 }
 static void part(int x,int y,int id,int side,bool placed){
+    if(id==MOVE_TOOL){
+        int u=x+side/2,v=y+side/2;
+        box(u-2,v-12,5,25,1,ink);box(u-12,v-2,25,5,1,ink);
+        for(int i=0;i<7;i++)for(int s=-1;s<=1;s+=2){
+            box(u-i,v+s*(15-i),2*i+1,2,0,ink);
+            box(u+s*(15-i),v-i,2,2*i+1,0,ink);
+        }
+        box(u-3,v-3,7,7,2,0x33bbb2ff);return;
+    }
     bool linked=id==UNDERPIPE;
     int content=block_content(id);
     if(linked)id=PIPE;
@@ -19,7 +28,8 @@ static void part(int x,int y,int id,int side,bool placed){
     else id=base_tool(id);
     if(id==VINE){
         int start=placed?GY:y;
-        for(int v=start;v<y+side;v+=10){
+        int end=placed && y+side>GY+HIGH*CELL?GY+HIGH*CELL:y+side;
+        for(int v=start;v+10<=end;v+=10){
             box(x+side/2-3,v,6,10,1,0x106d38ff);
             box(x+side/2-2,v,2,10,0,0x98ed28ff);
             box(x+side/2+((v/10)%2?-12:2),v,10,6,3,0x37b82cff);
@@ -60,7 +70,8 @@ static void part(int x,int y,int id,int side,bool placed){
         dw=w*CELL/16;dh=h*CELL/16;
         left=x+(CELL-dw)/2;top=y+CELL-dh;
         if(id==PIPE || id==THWOMP || id==STARCOIN || id>=FLOWER){left=x;top=y;}
-        if(id>=FLOWER){top=y+part_height(id)*CELL-dh;}
+        if(landscape_part(id) || id==LIFT_Y || id==LIFT_X){top=y+part_height(id)*CELL-dh;}
+        if(id>=PICKUP && id<=PICK_MEGA){left=x+(CELL-dw)/2;top=y+CELL-dh;}
     }
     for(int j=0;j<dh;j++){
         int v=top+j;
@@ -99,7 +110,7 @@ static void canvas(void){
         part(x+15,16,id,44,false);
     }
     button(1077,9,66,61,paper);
-    label(1110,46,19,ink,tool<11?"1/3":tool<22?"2/3":"3/3",true);
+    snprintf(text,sizeof text,"%d/5",tool/11+1);label(1110,46,19,ink,text,true);
     button(1153,8,116,63,gold);label(1211,46,21,ink,"X  All",true);
     landscape(course.theme,GX,GY,VISIBLE*CELL,HIGH*CELL,scroll*6);
     // Tint only the grid lines so scenery stays readable through the grid.
@@ -110,12 +121,15 @@ static void canvas(void){
             line[x]=0xff000000|(((c&0xfefefe)>>1)+((c&0xfcfcfc)>>2)+0x100b08);
         }
     }
+    for(int u=scroll;u<course.width && u<scroll+VISIBLE;u++)
+        for(int y=top_row;y<ROWS;y++)if(course.grid[y][u]==VINE)
+            part(GX+(u-scroll)*CELL,GY+(y-top_row)*CELL,VINE,CELL,true);
     for(int y=top_row>1?top_row-2:0;y<ROWS && y<=top_row+HIGH;y++){
-        for(int u=scroll?scroll-1:0;u<course.width && u<=scroll+VISIBLE;u++){
+        for(int u=scroll>2?scroll-2:0;u<course.width && u<=scroll+VISIBLE;u++){
             int id=course.grid[y][u];
             int x=GX+(u-scroll)*CELL,v=GY+(y-top_row)*CELL;
             bool inside=x>=GX && v>=GY && x<GX+CELL*VISIBLE && v<GY+CELL*HIGH;
-            if(id && (inside || (art && (part_height(id)>1 || part_width(id)>1 || id==VINE))))
+            if(id && id!=VINE && (inside || (art && (part_height(id)>1 || part_width(id)>1))))
                 part(x,v,id,CELL,true);
             if(area && u==course.gx && y==course.gy-2 && (inside || art))part(x,v,UNDERPIPE,CELL,true);
             if(u==course.sx && y==course.sy && x>=GX && x<GX+CELL*VISIBLE && v>=GY && v<GY+CELL*HIGH)
@@ -128,7 +142,7 @@ static void canvas(void){
         }
     }
     int px=GX+(cx-scroll)*CELL,py=GY+(cy-top_row)*CELL;
-    if(drop)part(px,py,tool,CELL,false);
+    if(drop || moving)part(px,py,moving?carried:tool,CELL,false);
     for(int j=0;j<2;j++){
         uint32_t c=j?gold:ink;
         int n=j?3:5;
@@ -138,16 +152,18 @@ static void canvas(void){
     static const char *const keys[]={"Y","ZL","ZR","B","-","+"};
     static const char *const actions[]={"Course","Undo","Redo","Erase","Save","Play"};
     for(int i=0;i<6;i++){
-        int y=GY+i*560/6;
-        button(1152,y,116,87,i==5?0x79e092ff:i==4?gold:paper);
+        int y=GY+i*82;
+        button(1152,y,116,78,i==5?0x79e092ff:i==4?gold:paper);
         if(i==5){
             for(int j=0;j<15;j++)box(1200,y+10+j,2*j+2,31-2*j,0,ink);
         }else{
             box(1188,y+10,44,31,14,ink);
             label(1210,y+33,19,paper,keys[i],true);
         }
-        label(1210,y+68,21,ink,actions[i],true);
+        label(1210,y+64,21,ink,actions[i],true);
     }
+    button(1152,578,116,68,0xffaf92ff);
+    label(1210,607,21,ink,"Exit",true);label(1210,630,14,ink,"L stick",true);
     snprintf(text,sizeof text,"L   %s   R",tools[tool]);label(135,681,19,paper,text,true);
     box(270,663,760,11,5,0x122239ff);
     box(270+scroll*760/course.width,660,VISIBLE*760/course.width,17,7,mint);
@@ -155,8 +171,19 @@ static void canvas(void){
     box(270+course.gx*760/course.width,658,4,21,0,gold);
     snprintf(text,sizeof text,"%d / %d",cx+1,course.width);label(1150,680,20,paper,text,true);
     int k=block_content(course.grid[cy][cx]);
-    if(mode==BUILD && !notice && k>=0){
+    int ax=cx,ay=cy,id=anchor(&ax,&ay);
+    if(mode!=BUILD || notice)return;
+    if(tool==MOVE_TOOL)label(640,706,18,gold,moving?"A or tap to drop     B to cancel":"A or tap a part to pick it up",true);
+    else if(area && cx>=course.gx && cx<=course.gx+1 && cy>=course.gy-2 && cy<=course.gy)
+        label(640,706,18,gold,"Click right stick or tap tool name to return to Main",true);
+    else if(!area && (id==PIPE || id==UNDERPIPE || id==VINE)){
+        const char *verb=id==PIPE?"Link pipe to Underground":id==VINE?"Edit Cloud  /  climb up to travel":"Edit Underground  /  press Down to travel";
+        snprintf(text,sizeof text,"%s    -    Click right stick or tap tool name",verb);
+        label(640,706,18,gold,text,true);
+    }else if(k>=0){
         snprintf(text,sizeof text,"%s     Click right stick or tap tool name to change contents",contents[k]);
         label(640,706,18,gold,text,true);
-    }else if(mode==BUILD && !notice)label(640,706,18,paper,"A  Paint    B  Erase    Click right stick  Block contents    Y  Room settings    +  Play",true);
+    }else if(tool>=RAMP_A && tool<=GENTLE_B)label(640,706,18,gold,"Place on Ground with a raised Ground tile at the high end. Grassland and Hills only.",true);
+    else if(tool==VINE || tool==UNDERPIPE)label(640,706,18,gold,tool==VINE?"Sky vine goes to Cloud. Leave the space above clear. Y > Room edits Cloud.":"Warp pipe goes to Underground. Press Down to enter. Y > Room edits Underground.",true);
+    else label(640,706,18,paper,"A  Paint    B  Erase    Click right stick  Block contents    Y  Room settings    +  Play",true);
 }

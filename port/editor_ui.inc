@@ -13,7 +13,7 @@ static void load_art(void){
     }
     fclose(f);
 }
-enum { LIBRARY, BUILD, PALETTE, OPTIONS, DISCARD, RESET, COPY, CONTENT };
+enum { LIBRARY, BUILD, PALETTE, OPTIONS, DISCARD, RESET, COPY, CONTENT, EXIT_EDITOR };
 enum { GX=16,GY=86,CELL=40,VISIBLE=28,HIGH=14,STEPS=40 };
 bool editor_title,editor_active,editor_playing;
 static Level draft,history[STEPS],cards[9];
@@ -21,7 +21,15 @@ static int area;
 #define course (draft.rooms[area])
 static const char *const room_names[]={"Main","Underground","Cloud"};
 static int mode,slot,tool,cx,cy,scroll,choice,row,current,total,status[9],copy_from;
-static bool dirty,stroke,dragging,from_bar,drop;
+static bool dirty,stroke,dragging,from_bar,drop,moving;
+static int source_x,source_y,carried;
+static int anchor(int *x,int *y){
+    for(int v=*y>2?*y-2:0;v<=*y;v++)for(int u=*x>2?*x-2:0;u<=*x;u++){
+        int id=course.grid[v][u];
+        if(id && u+part_width(id)>*x && v+part_height(id)>*y){*x=u;*y=v;return id;}
+    }
+    return EMPTY;
+}
 static const char *notice;
 static const uint32_t ink=0x392239ff,paper=0xfff8dfff,gold=0xffc326ff;
 static const char *const powers[]={"Small","Super","Fire","Mega","Mini","Shell"};
@@ -30,7 +38,7 @@ static void page_read(void){
 }
 void editor_open(bool resume){
     editor_title=false;editor_active=true;
-    notice=NULL;stroke=dragging=from_bar=drop=false;
+    notice=NULL;stroke=dragging=from_bar=drop=moving=false;
     mode=resume?BUILD:LIBRARY;
     load_art();
     if(!resume)page_read();
@@ -62,7 +70,7 @@ static void open_slot(void){
     area=0;
     if(status[slot%9])draft=cards[slot%9];else level_new(&draft);
     current=total=0;history[0]=draft;dirty=!status[slot%9];
-    tool=GROUND;cx=course.sx;cy=course.sy-2;scroll=0;top_row=ROWS-HIGH;focus();mode=BUILD;
+    moving=false;tool=GROUND;cx=course.sx;cy=course.sy-2;scroll=0;top_row=ROWS-HIGH;focus();mode=BUILD;
 }
 static bool store_level(void){
     if(!level_write(slot,&draft)){notice="Save failed. Check SD card space.";return false;}
@@ -91,13 +99,13 @@ static void paint(int id){
         int w=part_width(id),h=part_height(id);
         int x=cx,y=cy;
         if(x+w>course.width)x=course.width-w;
-        if(h>1 || id==CHECKPOINT){
+        if(h>1 || id==CHECKPOINT || id==LIFT_Y || id==LIFT_X || (id>=RAMP_A && id<=GENTLE_B)){
             if(y+h>ROWS)y=ROWS-h;
             while(y>0){
                 bool solid=false;
                 for(int v=0;v<h;v++)for(int u=0;u<w;u++){
                     int cell=course.grid[y+v][x+u];
-                    if(cell==GROUND || cell==STONE)solid=true;
+                    if(cell==GROUND || cell==STONE || cell==FILL || cell==EDGE)solid=true;
                 }
                 if(!solid)break;
                 y--;
@@ -116,7 +124,7 @@ static void paint(int id){
             }
         }
         // All cells occupied by a part point back to its single anchor.
-        for(int v=y>2?y-2:0;v<y+h;v++)for(int u=x?x-1:0;u<x+w;u++){
+        for(int v=y>2?y-2:0;v<y+h;v++)for(int u=x>2?x-2:0;u<x+w;u++){
             int old=course.grid[v][u];
             if(!old || u+part_width(old)<=x || v+part_height(old)<=y)continue;
             if(id==EMPTY){x=u;y=v;goto erase;}
@@ -137,14 +145,36 @@ erase:
                     "Two checkpoints per course":"One entrance per bonus room";return;
             }
         }
-        if(id>=FLOWER && id<=FENCE && course.theme!=0 && course.theme!=4){
-            notice="Choose Grassland or Hills for these decorations";return;
+        if(landscape_part(id) && course.theme!=0 && course.theme!=4){
+            notice="Choose Grassland or Hills for this part";return;
         }
         course.grid[y][x]=id;
-        if(id==UNDERPIPE || id==VINE)notice="Y > Room to edit the destination. Goal moves its return pipe.";
+        if(id==UNDERPIPE || id==VINE || id==PIPE)notice=NULL;
     }
     if(!stroke)remember();else history[current]=draft;
     stroke=true;
+}
+static void switch_room(int to){
+    area=to;cx=course.sx;cy=course.sy-2;scroll=0;top_row=6;focus();
+    stroke=moving=false;
+}
+static void move_part(void){
+    if(!moving){
+        source_x=cx;source_y=cy;
+        carried=anchor(&source_x,&source_y);
+        if(!carried){notice="Select a placed part. Use Start or Goal to move markers.";return;}
+        moving=true;return;
+    }
+    if(cx==source_x && cy==source_y){moving=false;return;}
+    course.grid[source_y][source_x]=EMPTY;
+    stroke=false;
+    int x=cx,y=cy;
+    if(anchor(&x,&y) || cx+part_width(carried)>course.width || cy+part_height(carried)>ROWS)
+        notice="Choose an empty space for this part";
+    else paint(carried);
+    if(!stroke)course.grid[source_y][source_x]=carried;
+    else moving=false;
+    stroke=false;
 }
 static void change_option(int dir){
     switch(row){
@@ -159,7 +189,7 @@ static void change_option(int dir){
     }
     case 2:draft.rooms[0].timer=(draft.rooms[0].timer+dir+8)%9+1;break;
     case 3:draft.rooms[0].power=(draft.rooms[0].power+dir+6)%6;break;
-    case 4:area=(area+dir+3)%3;cx=course.sx;cy=course.sy-2;scroll=0;top_row=6;focus();return;
+    case 4:switch_room((area+dir+3)%3);return;
     default:return;
     }
     remember();
@@ -170,11 +200,12 @@ int editor_step(unsigned down,unsigned held,int tx,int ty,bool tap,void *data,vo
     int shoulder=!!(down&256)-!!(down&512);
     if(down || tap)notice=NULL;
     if(tx<0){
-        if(from_bar && drop)paint(tool);
+        if(from_bar && drop){if(tool==MOVE_TOOL)move_part();else paint(tool);}
         dragging=from_bar=drop=false;
     }
     if(mode==LIBRARY || mode==COPY){
         int prev=slot;
+        if(tap && tx>=540 && tx<760 && ty<70)down|=2;
         if(tap && tx>=64 && tx<1216 && ty>=106 && ty<616){
             slot=slot/9*9+((ty-106)/170)*3+(tx-64)/384;
             down|=1;
@@ -194,6 +225,16 @@ int editor_step(unsigned down,unsigned held,int tx,int ty,bool tap,void *data,vo
             bool launch=(down&8) && status[slot%9];
             open_slot();
             if(launch)return play_level(data,terrain);
+        }
+        return 0;
+    }
+    if(mode==EXIT_EDITOR){
+        choice=(choice+3+dy)%3;
+        if(tap && tx>=370 && tx<910 && ty>=270 && ty<480){choice=(ty-270)/70;down|=1;}
+        if(down&2)mode=BUILD;
+        else if(down&1){
+            if(choice==1 || (!choice && store_level()))return -1;
+            if(choice==2)mode=BUILD;
         }
         return 0;
     }
@@ -222,9 +263,9 @@ int editor_step(unsigned down,unsigned held,int tx,int ty,bool tap,void *data,vo
         return 0;
     }
     if(mode==PALETTE){
-        choice=(choice+TOOLS+dx+dy*6)%TOOLS;
-        if(tap && tx>=52 && tx<1228 && ty>=138 && ty<558){
-            int id=(ty-138)/70*6+(tx-52)/196;
+        choice=(choice+TOOLS+dx+dy*7)%TOOLS;
+        if(tap && tx>=52 && tx<1228 && ty>=124 && ty<556){
+            int id=(ty-124)/54*7+(tx-52)/168;
             if(id<TOOLS){choice=id;down|=1;}
         }
         if(down&1)tool=choice;
@@ -246,6 +287,12 @@ int editor_step(unsigned down,unsigned held,int tx,int ty,bool tap,void *data,vo
         }
         return 0;
     }
+    if((down&131072) || (tap && tx>=1150 && ty>=578 && ty<646)){
+        if(!dirty)return -1;
+        choice=0;mode=EXIT_EDITOR;return 0;
+    }
+    if(moving && (down&2)){moving=false;return 0;}
+    if((down&(1024|2048|4096|8192|65536)) || shoulder || (tap && (ty<80 || tx>=1150)))moving=false;
     if(tap && ty<80){
         if(tx<196)down|=2048;
         else if(tx<1076){
@@ -257,11 +304,38 @@ int editor_step(unsigned down,unsigned held,int tx,int ty,bool tap,void *data,vo
         else down|=1024;
     }else if(tap && tx>=1150 && ty>=86 && ty<646){
         static const unsigned actions[]={2048,4096,8192,0,4,8};
-        int which=(ty-86)*6/560;
+        int which=(ty-86)/82;
         if(which==3)tool=EMPTY;else down|=actions[which];
     }
     if(!(held&3) && tx<0)stroke=false;
-    if((down&65536) || (tap && ty>=650 && tx<270)){
+    // A on an existing matching tool reopens its settings. Keep drawing
+    // strokes separate so holding A across a row never opens a menu.
+    int px=cx,py=cy,under=anchor(&px,&py);
+    bool same=(under==PIPE || under==UNDERPIPE || under==VINE) && under==tool;
+    if(block_content(under)>=0 && block_content(tool)>=0){
+        bool was_brick=base_tool(under)==BRICK || under==MULTI || under==STARBRICK;
+        bool is_brick=tool==BRICK || tool==MULTI || tool==STARBRICK;
+        same=was_brick==is_brick;
+    }
+    if((down&65536) || ((down&1) && same) || (tap && ty>=650 && tx<270)){
+        int ax=cx,ay=cy;
+        int part_id=anchor(&ax,&ay);
+        if(area && cx>=course.gx && cx<=course.gx+1 && cy>=course.gy-2 && cy<=course.gy){
+            int link=area==1?UNDERPIPE:VINE;
+            switch_room(0);
+            for(int y=0;y<ROWS;y++)for(int x=0;x<course.width;x++)if(course.grid[y][x]==link){cx=x;cy=y;focus();}
+            return 0;
+        }
+        if(!area && (part_id==PIPE || part_id==UNDERPIPE || part_id==VINE)){
+            if(part_id==PIPE){
+                cx=ax;cy=ay;stroke=false;paint(UNDERPIPE);
+                if(course.grid[ay][ax]!=UNDERPIPE)return 0;
+            }
+            switch_room(part_id==VINE?2:1);
+            tool=GROUND;
+            notice="Edit this room. Goal moves the return pipe. Y > Room changes rooms.";
+            return 0;
+        }
         int k=block_content(course.grid[cy][cx]);
         if(k<0)notice="Point to a question block or brick to select its contents";
         else{mode=CONTENT;choice=k;}
@@ -303,7 +377,12 @@ int editor_step(unsigned down,unsigned held,int tx,int ty,bool tap,void *data,vo
         cx=x;cy=y;
     }
     else{cx+=dx;cy+=dy;focus();}
-    if(touched || (held&3))paint((held&2)?EMPTY:tool);
+    if(tool==MOVE_TOOL){
+        if((down&1) || (touched && tap))move_part();
+        return 0;
+    }
+    // A held after choosing a tool or confirming contents must not repaint it.
+    if(touched || (down&3) || ((dx || dy) && (held&3)))paint((held&2)?EMPTY:tool);
     return 0;
 }
 static void button(int x,int y,int w,int h,uint32_t fill){
@@ -327,7 +406,9 @@ static void pencil(int x,int y){
 static const uint32_t paint_color[TOOLS]={
  0xfff8dfff,0x82ce42ff,0xd4e1e4ff,0xca622bff,0xffbd18ff,0xff961aff,0xffdd38ff,0x45ce52ff,
  0xb56531ff,0x5bbc32ff,0xec4337ff,0x425179ff,0xfb5947ff,0x559554ff,0xee7044ff,0x6097cbff,
- 0xdcd6b9ff,0x8695adff,0xff6e54ff,0xffc434ff,0x32d4b8ff,0xf84348ff,0x33a95eff,0x77de42ff,0xef4030ff,0xfc80dfff,0x3e9eefff,0x4ab538ff,0x419841ff,0xfaaa42ff,0xba7b52ff,0xc96a32ff,0xe5a137ff};
+ 0xdcd6b9ff,0x8695adff,0xff6e54ff,0xffc434ff,0x32d4b8ff,0xf84348ff,0x33a95eff,0x77de42ff,0xef4030ff,0xfc80dfff,0x3e9eefff,0x4ab538ff,0x419841ff,0xfaaa42ff,0xba7b52ff,0xc96a32ff,0xe5a137ff,
+ 0xfff8dfff,0x93d938ff,0x93d938ff,0x93d938ff,0x93d938ff,0xb2763dff,0xb2763dff,0x93d938ff,0x59d686ff,0x93d938ff,0x93d938ff,
+ 0xe63c33ff,0xff9632ff,0xffd833ff,0x34ce66ff,0x63acffff,0x3775faff,0xff9a32ff,0xb2763dff,0xb2763dff,0xb2763dff,0xb2763dff};
 static void fallback_icon(int x,int y,int id){
     static const char *const marks[]={"-","","","","?","!","","","G","K","K","B","=","H","F","B","D","T","F","*","S",""};
     if(id==GOAL){box(x+17,y,3,25,0,paper);box(x+2,y+2,16,11,2,ink);box(x+16,y,5,5,2,gold);return;}
@@ -361,6 +442,7 @@ void editor_draw(uint32_t *pixels){
     pencil(24,13);
     label(84,46,32,ink,mode==COPY?"Save a copy":"Level Editor",false);
     if(mode==LIBRARY || mode==COPY){
+        button(540,5,220,58,paper);label(650,42,22,ink,mode==COPY?"B   Back":"B   Exit",true);
         snprintf(text,sizeof text,"L    Page %02d / 11    R",slot/9+1);label(1100,45,24,ink,text,true);
         for(int i=0;i<9;i++){
             int n=slot/9*9+i,x=64+i%3*384,y=106+i/3*170;
@@ -392,12 +474,12 @@ void editor_draw(uint32_t *pixels){
             }
             label(640,551,20,ink,"A   Apply       B   Cancel",true);
         }else if(mode==PALETTE){
-            button(35,84,1210,530,paper);
-            label(640,123,24,ink,"Choose a tool",true);
+            button(35,78,1210,536,paper);
+            label(640,112,23,ink,"Choose a tool",true);
             for(int i=0;i<TOOLS;i++){
-                int x=52+(i%6)*196,y=138+i/6*70;
-                box(x,y,190,64,10,choice==i?gold:0xefe3c6ff);
-                part(x+6,y+8,i,46,false);label(x+54,y+40,15,ink,tools[i],false);
+                int x=52+(i%7)*168,y=124+i/7*54;
+                box(x,y,164,50,10,choice==i?gold:0xefe3c6ff);
+                part(x+5,y+5,i,39,false);label(x+47,y+31,14,ink,tools[i],false);
             }
             label(640,587,20,ink,"A   Select      B   Back",true);
         }else if(mode==OPTIONS){
@@ -416,6 +498,14 @@ void editor_draw(uint32_t *pixels){
                 if(i<5)label(763,y+36,22,ink,text,true);
             }
             label(640,633,20,ink,"Left / Right   Change       A   Choose       B   Back",true);
+        }else if(mode==EXIT_EDITOR){
+            button(335,184,610,345,paper);
+            label(640,243,29,ink,"Exit Level Editor?",true);
+            const char *items[]={"Save and exit","Exit without saving","Keep editing"};
+            for(int i=0;i<3;i++){
+                box(370,270+i*70,540,62,10,choice==i?gold:0xefe3c6ff);
+                label(640,311+i*70,23,ink,items[i],true);
+            }
         }else if(mode==DISCARD || mode==RESET){
             button(280,245,720,205,paper);
             label(640,325,30,ink,mode==RESET?"Reset this room?":"Discard unsaved changes?",true);

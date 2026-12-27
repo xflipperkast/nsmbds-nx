@@ -46,6 +46,19 @@ for theme in {1..42}; do
     grep -q 'custom exit' "editor-$theme.log"
 done
 NX_EDIT_TEST=1 NX_EDIT_ITEMS=1 NSMB_BATCH_TEST=1 timeout 30 ./game "$rom" 540 2>editor-items.log
+for star in 46 67 99; do
+    NX_EDIT_TEST=1 NX_LINK=$star NSMB_BATCH_TEST=1 timeout 30 ./game "$rom" 1380 2>"star-$star.log"
+done
+for link in 1 2 3 4 6 7 44 45 {47..52}; do
+    end=1500
+    if (( link>=6 )); then end=880; fi
+    NX_EDIT_TEST=1 NX_LINK=$link NSMB_BATCH_TEST=1 timeout 30 ./game "$rom" "$end" 2>"editor-link-$link.log"
+done
+codes=(2 0 9 1 7 25 5 11 26 10 4 15)
+for id in {64..74} {96..107}; do
+    NX_EDIT_TEST=1 NX_LINK=$id NSMB_BATCH_TEST=1 timeout 30 ./game "$rom" 840 2>"editor-content-$id.log"
+    grep -qi "$(printf 'editor content %08x' "${codes[id%32]}")" "editor-content-$id.log"
+done
 if [ -f "$patch" ]; then
     NSMB_NEWER_TEST=1 timeout 60 ./game ../combined.nds 4650 2>&1 | tee newer-test.log
     python3 ../port/verify_newer.py ../newer-test.nds newer-test.log

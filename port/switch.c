@@ -295,22 +295,23 @@ static u32 multiplayer(u32 *order){
     return result;
 }
 static bool editor_resume,editor_request,editor_retry;
+static unsigned editor_skip;
 static unsigned checkpoint_x,checkpoint_y;
-static void resume_at_checkpoint(void *data){
-    unsigned *table=data;
-    uint16_t *entry=(uint16_t*)((uint8_t*)data+table[10]);
-    entry[0]=(checkpoint_x+3)*16;
-    entry[1]=(checkpoint_y+11)*16;
-}
+
 static void leave_editor_play(void){
     editor_playing=false;editor_resume=true;
     map_active=0;menu=course_active=wide_course=split_course=false;
-    startup=0;last_pixels=NULL;blocked=held_buttons(&pad);
+    startup=0;editor_skip=600;blocked=held_buttons(&pad);
+    if(last_pixels && !editor_retry){
+        editor_open(true);
+        display_frame(last_pixels);
+    }
     longjmp(quit,2);
 }
 static u32 editor_run(void *data,void *terrain){
+    editor_skip=0;
     if(editor_retry){
-        editor_resume=false;editor_title=false;editor_playing=true;
+        editor_resume=false;editor_title=false;editor_playing=true;editor_skip=180;
         return 1;
     }
     checkpoint_x=checkpoint_y=0;
@@ -328,6 +329,7 @@ static u32 editor_run(void *data,void *terrain){
         if(b&HidNpadButton_StickRLeft)held|=16384;
         if(b&HidNpadButton_StickRRight)held|=32768;
         if(b&HidNpadButton_StickR)held|=65536;
+        if(b&HidNpadButton_StickL)held|=131072;
         unsigned down=held&~prev;
         if((held&240) && (prev&240)==(held&240)){
             if(++repeat>=16 && !(repeat%4))down|=held&240;
@@ -344,6 +346,7 @@ static u32 editor_run(void *data,void *terrain){
     }
     editor_active=menu=false;
     blocked=held_buttons(&pad);timing.last=0;
+    if(action>0)editor_skip=180;
     return action>0?action:0;
 }
 static u32 input(u32 *touch){
@@ -499,7 +502,7 @@ static u32 service(u32 event,u32 a,u32 b,u32 c){
     case 18:{
         void *data=(void*)(uintptr_t)b;
         int ok=editor_area(a,data,(void*)(uintptr_t)c);
-        if(ok && !a && editor_retry)resume_at_checkpoint(data);
+        if(ok && !a && editor_retry)level_checkpoint(data,checkpoint_x,checkpoint_y);
         return ok;
     }
     case 19:checkpoint_x=a;checkpoint_y=b;return 0;
@@ -521,6 +524,17 @@ static u32 service(u32 event,u32 a,u32 b,u32 c){
         frames++;
         if(frames==1||frames==2||frames==10||frames==60||frames==180||!(frames%600))
             trace("frame",IO32(0));
+        // Rebuild game state without presenting the boot sequence between tests.
+        // Keep audio clocks and display captures advancing until the next scene.
+        if(editor_skip && (editor_resume || (editor_playing && !course_active))){
+            static s16 silent[SAMPLES*2];
+            editor_skip--;
+            *(u32*)p=0;
+            sound_mix(silent,SAMPLES,48000);
+            if(IO32(0x64)>>31)video_frame();else gx3d_vblank();
+            return 0;
+        }
+        editor_skip=0;
         u32 keys=input(p);
         if(versus_mode>=2){
             *(u32*)p=0;
@@ -659,7 +673,7 @@ int main(int argc,char **argv){
     if(error[0]){
         trace(error,0);
         consoleInit(NULL);
-        printf("\n  NSMBDS_NX   /   0.1.41\n\n  %s\n\n  Press + to exit.\n",error);
+        printf("\n  NSMBDS_NX   /   0.1.44\n\n  %s\n\n  Press + to exit.\n",error);
         while(appletMainLoop()){padUpdate(&pad);if(padGetButtonsDown(&pad)&HidNpadButton_Plus)break;consoleUpdate(NULL);}
         consoleExit(NULL);
     }

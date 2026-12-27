@@ -14,6 +14,14 @@ int coord(int v,int size,uint flags){
 void main(){
     uint fmt=info.x, base=info.y, bright=info.z, kind=info.w;
     vec4 c=color;
+    // The DS indexes toon colors by interpolated red, before texturing.
+    // Screen layers and ordinary polygons have no palette offset.
+    uint toon=bright>>16;
+    bright&=65535u;
+    if(toon!=0u && (attr&48u)==32u && (kind==0u || kind>4u)){
+        uint shade=uint(clamp(c.r*31.0+0.0001,0.0,31.0));
+        c.rgb=unpackUnorm4x8(pixels[(toon<<5)+shade]).rgb;
+    }
     if(kind>4u){
         int w=int(fmt), h=int(kind)-4;
         ivec2 pos=ivec2(floor(uv));

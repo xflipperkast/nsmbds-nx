@@ -225,11 +225,22 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
             if(kind==2)r->grid[18][2]=VINE;
             if(kind==4){r->grid[18][6]=CHECKPOINT;memset(r->grid[19]+10,0,10);}
             if(kind==3){r->grid[18][6]=CHECKPOINT;r->grid[18][10]=CHECKPOINT;}
+            if(kind==6 || kind==7){
+                int w=kind==6?1:2;
+                r->grid[18][6]=kind==6?RAMP_A:GENTLE_A;
+                for(int x=6+w;x<10+w;x++)r->grid[18][x]=GROUND;
+                r->grid[18][10+w]=kind==6?RAMP_B:GENTLE_B;
+            }
+            if(kind>=PICKUP && kind<=LIFT_X)r->grid[18][6]=kind;
             if(kind>=64)r->grid[14][2]=kind;
+            if(kind==QBASE+3 || kind==BBASE+3){
+                for(int y=6;y<19;y++)r->grid[y][9]=STONE;
+            }
             for(int i=1;i<=2;i++){edit_level.rooms[i].gx=6;edit_level.rooms[i].sx=6;edit_level.rooms[i].sy=15;}
         }
         if(getenv("NX_EDIT_ART")){
             int id=atoi(getenv("NX_EDIT_ART"));
+            if(id>=RAMP_A && id<TOOLS)r->grid[19-part_height(id)][9]=id;
             if(id>=FLOWER && id<=FENCE)r->grid[19-part_height(id)][9]=id;
             if(id>EMPTY && id<START)r->grid[id==PIPE?16:id==THWOMP?13:id==STARCOIN?15:18][9]=id;
         }
@@ -245,10 +256,17 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
     if(event==18){
         edit_room=a;edit_visits++;
         fprintf(stderr,"custom area %d at %u\n",a,frames);
-        return !level_area(&edit_level,a,(void*)0x98000000u,(void*)b,(void*)c);
+        int ok=!level_area(&edit_level,a,(void*)0x98000000u,(void*)b,(void*)c);
+        if(ok && !a && getenv("NX_LINK") && atoi(getenv("NX_LINK"))==5)level_checkpoint((void*)b,6,18);
+        return ok;
     }
     if(event==19){fprintf(stderr,"check %u %u\n",a,b);edit_checks++;return 0;}
-    if(event==17 && getenv("NX_LINK") && atoi(getenv("NX_LINK"))==4)_Exit(a && edit_checks==1?0:157);
+    if(event==17 && getenv("NX_LINK") && atoi(getenv("NX_LINK"))==4){
+        if(!a || edit_checks!=1)_Exit(157);
+        setenv("NX_LINK","5",1);
+        execl("/proc/self/exe",args[0],args[1],args[2],(char*)NULL);
+        _Exit(158);
+    }
     if(event==17){fprintf(stderr,"custom exit %u\n",frames);_Exit(getenv("NX_EDIT_CLEAR") && frames>1400?0:155);}
     if(event==13){
         if(adventure==2){((unsigned*)a)[1]=3;((unsigned*)a)[3]=1;}
@@ -460,6 +478,51 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
             if(frames%60==0)fprintf(stderr,"custom %d %u %u %d %d\n",edit_active,frames,b,gSlotViewCenterPos[1]/4096,-gSlotViewCenterPos[2]/4096);
             if(getenv("NX_LINK")){
                 int kind=atoi(getenv("NX_LINK"));
+                if(kind==PICK_STAR || kind==QBASE+3 || kind==BBASE+3){
+                    extern short gInvincibleTimers[];
+                    static int peak,shades,previous=-1;
+                    int timer=gInvincibleTimers[0];
+                    if(timer>peak)peak=timer;
+                    if(timer>30 && !(frames%60)){
+                        const Gx3dFrame *g=gx3d_displayed();
+                        int visible=0;
+                        for(unsigned i=0;i<g->polygon_count;i++)
+                            if(!g->polygons[i].hidden && (g->polygons[i].attr&48)==32)visible++;
+                        if(!visible)_Exit(160);
+                        if(gpu_enabled){
+                            unsigned base=0;
+                            for(unsigned i=9;i<batch.count;i++)if((batch.vertices[i].attr&48)==32){
+                                base=(batch.vertices[i].bright>>16)*32;
+                                break;
+                            }
+                            if(!gpu_frame || !base || base+32>batch.used)_Exit(161);
+                            for(int i=0;i<32;i++){
+                                unsigned c=g->toon_table[i];
+                                unsigned rgb=((c&31)*255/31)|(((c>>5&31)*255/31)<<8)|(((c>>10&31)*255/31)<<16);
+                                if(batch.pixels[base+i]!=rgb)_Exit(162);
+                            }
+                        }
+                        if(previous!=g->toon_table[0])shades++;
+                        previous=g->toon_table[0];
+                    }
+                    if(frames>=limit){
+                        fprintf(stderr,"Star peak %d palette changes %d remaining %d\n",peak,shades,timer);
+                        _Exit(peak<599 || shades<2 || (limit>=1380 && timer)?163:0);
+                    }
+                    if(kind!=PICK_STAR && frames<=555)return frames>520?65:0;
+                    return (frames>(kind==PICK_STAR?510:555) && frames<715?2064:0) | (frames>575 && frames<597);
+                }
+                if(kind==6 || kind==7 || (kind>=PICKUP && kind<=LIFT_X)){
+                    static int rose;
+                    int x=gSlotViewCenterPos[1]/4096,y=-gSlotViewCenterPos[2]/4096;
+                    if(x>=184 && x<=207 && y==464)rose=1;
+                    if(frames>=limit)_Exit(x<290 || (kind<=7 && (!rose || y!=480))?159:0);
+                    return frames>510?16|2048:0;
+                }
+                if(kind==5){
+                    if(frames>=limit)_Exit(gSlotViewCenterPos[1]/4096!=152 || gSlotViewCenterPos[2]/4096!=-480);
+                    return 0;
+                }
                 if(frames>=limit)_Exit(kind==3?edit_checks!=2:kind>=64?0:edit_visits<6 || edit_room);
                 if(kind==3 || kind==4)return frames>520?16:0;
                 if(edit_room)return 128;

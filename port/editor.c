@@ -31,7 +31,9 @@ const Theme themes[]={
 const int theme_count=sizeof themes/sizeof *themes;
 const char *const tools[]={"Eraser","Ground","Stone","Brick","? Coin","? Power","Coin","Pipe",
  "Goomba","Green Koopa","Red Koopa","Bob-omb","Spring","Hammer Bro","Fire Bro","Boomerang Bro",
- "Dry Bones","Thwomp","Cheep Cheep","Star Coin","Start","Goal","Warp pipe","Sky vine","Checkpoint","Pink flowers","Blue flowers","Bush","Small bush","Mushrooms","Fence","Multi brick","Star brick"};
+ "Dry Bones","Thwomp","Cheep Cheep","Star Coin","Start","Goal","Warp pipe","Sky vine","Checkpoint","Pink flowers","Blue flowers","Bush","Small bush","Mushrooms","Fence","Multi brick","Star brick",
+ "Move","Slope /","Slope \\","Gentle /","Gentle \\","Soil","Edging","Ledge","Garden","Cap L","Cap R",
+ "Mushroom","Fire Flower","Super Star","1-Up","Mini","Shell","Mega","Lift up","Lift across","End L","End R"};
 const char *const contents[]={"Coin","Mushroom / Fire","Fire Flower","Super Star","1-Up","Mini Mushroom","Mega Mushroom","Blue Shell","Five coins","Vine","Multi-coin","Empty brick"};
 static const int codes[]={2,0,9,1,7,25,5,11,26,10,4,15};
 int base_tool(int id){
@@ -44,10 +46,17 @@ int block_content(int id){
     if(id>=QBASE)return id-QBASE;
     return id==QUESTION?0:id==POWER?1:id==BRICK?11:id==MULTI?10:id==STARBRICK?3:-1;
 }
+bool landscape_part(int id){
+    return (id>=FLOWER && id<=FENCE) || (id>=RAMP_A && id<=CAP_B) || id==END_A || id==END_B;
+}
 int part_width(int id){
+    if(id==LIFT_Y || id==LIFT_X || id==LEDGE)return 3;
+    if(id==RAMP_A || id==RAMP_B)return 1;
+    if(id==GENTLE_A || id==GENTLE_B || id==DECOR)return 2;
     return id==PIPE || id==UNDERPIPE || (id>=FLOWER && id<=FENCE)?2:1;
 }
 int part_height(int id){
+    if(id==DECOR)return 2;
     if(id==PIPE || id==UNDERPIPE)return 3;
     return id>=FLOWER && id<=SMALLBUSH?2:1;
 }
@@ -64,7 +73,7 @@ static bool room_valid(const Room *l){
        l->sy>=ROWS || l->gx>=l->width || l->gy>=ROWS || !l->timer || l->timer>9 || l->power>5)return false;
     for(int y=0;y<ROWS;y++)for(int x=0;x<COLS;x++){
         int id=l->grid[y][x];
-        if((id<TOOLS && id!=START && id!=GOAL) || (id>=QBASE && id<QBASE+CONTENTS-1) ||
+        if((id<TOOLS && id!=START && id!=GOAL && id!=MOVE_TOOL) || (id>=QBASE && id<QBASE+CONTENTS-1) ||
            (id>=BBASE && id<BBASE+CONTENTS))continue;
         return false;
     }
@@ -91,6 +100,12 @@ static void actor(uint16_t **out,int id,int x,int y,unsigned param){
 }
 const char *level_build(const Level *l,const uint8_t *rom,void *course,void *terrain){
     return level_area(l,0,rom,course,terrain);
+}
+void level_checkpoint(void *data,unsigned checkpoint_x,unsigned checkpoint_y){
+    unsigned *table=data;
+    uint16_t *entry=(uint16_t*)((uint8_t*)data+table[10]);
+    entry[0]=(checkpoint_x+3)*16;
+    entry[1]=(checkpoint_y+11)*16;
 }
 static void entrance(uint8_t *e,int x,int y,int id,int room,int dest,int type){
     memset(e,0,20);
@@ -193,6 +208,21 @@ const char *level_area(const Level *level,int area,const uint8_t *rom,void *cour
             rect(&d,11,x,0,1,y+1);
             actor(&a,155,x,1,0x310020);
             entrance(t[5]+40,x,y-1,2,0,0,0);
+        }else if(id>=PICKUP && id<=PICK_MEGA){
+            static const unsigned kinds[]={0,9,1,7,25,11,5};
+            // The bouncing Star never runs the delayed collider setup used by
+            // mushrooms. Give it the native immediate-contact start instead.
+            unsigned start=id==PICK_STAR?0x10000000u:0x01000200u;
+            actor(&a,148,x,y,start|kinds[id-PICKUP]);
+        }else if(id==LIFT_Y || id==LIFT_X){
+            if(x+3>l->width)return "Leave three columns for a lift";
+            actor(&a,id==LIFT_Y?68:69,x,y,0x402);
+        }else if(id>=RAMP_A && id<TOOLS){
+            static const int shapes[]={43,42,72,74,0,11,18,62,73,75};
+            if(theme->file!=822 && theme->file!=830)return "Choose Grassland or Hills for this terrain";
+            int shape=id>=END_A?44+id-END_A:shapes[id-RAMP_A];
+            if(x+part_width(id)>l->width || y+part_height(id)>ROWS)return "Move terrain inside the room";
+            rect(&d,4096+shape,x,y,part_width(id),part_height(id));
         }else if(id>=FLOWER && id<=FENCE){
             static const int scenery[]={60,59,33,34,61,47};
             if(theme->file!=822 && theme->file!=830)return "Flowers, bushes and fences need Grassland or Hills";
@@ -227,6 +257,24 @@ const char *level_area(const Level *level,int area,const uint8_t *rom,void *cour
             if(id==GROUND && theme->ground>=0)while(x+w<l->width && l->grid[y][x+w]==id)w++;
             rect(&d,id==GROUND?(theme->ground<0?61:4096+theme->ground):tile[id],x,y,w,1);
             x+=w-1;
+        }
+    }
+    // The row under a slope carries the native slope continuation flag.
+    // Write it last so the next row of painted ground cannot cover it.
+    for(int y=0;y<ROWS-1;y++)for(int x=0;x<l->width;x++){
+        int id=l->grid[y][x];
+        if(id<RAMP_A || id>GENTLE_B)continue;
+        int lip=(id==RAMP_A || id==GENTLE_A)?x+part_width(id):x-1;
+        if(lip>=0 && lip<l->width && l->grid[y][lip]==GROUND){
+            if((uint8_t*)d-(uint8_t*)terrain>COURSE_BYTES-12)return "Too many separate blocks";
+            rect(&d,4096+56,lip,y,1,1);
+        }
+        static const int support[]={45,44,73,75};
+        for(int i=0;i<part_width(id);i++){
+            int below=l->grid[y+1][x+i];
+            if(below!=GROUND && below!=FILL && below!=EDGE)continue;
+            if((uint8_t*)d-(uint8_t*)terrain>COURSE_BYTES-12)return "Too many separate blocks";
+            rect(&d,4096+support[id-RAMP_A],x+i,y+1,1,1);
         }
     }
     *d=0xffff;*a++=0xffff;*a++=0xffff;

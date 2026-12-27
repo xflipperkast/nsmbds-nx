@@ -10,6 +10,9 @@ void main(){
     gl_Position=v.clip;
     uv=v.uv;
     color=unpackUnorm4x8(v.color);
+    // Recover the original five-bit lighting index before interpolation.
+    if((v.attr&48u)==32u && (v.info.z>>16)!=0u)
+        color.r=round(color.r*31.0)/31.0;
     info=v.info;
     attr=v.attr;
     if(v.info.w==0u && (v.info.x&0x1c000000u)!=0u){

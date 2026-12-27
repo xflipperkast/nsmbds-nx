@@ -44,6 +44,10 @@ int main(void){
         load("tool",id);
         extract(id,80,32,220,176);
     }
+    for(int id=RAMP_A;id<TOOLS;id++){
+        load("tool",id);
+        extract(id,80,40,220,176);
+    }
     FILE *out=fopen(ART_FILE,"wb");
     assert(out && fwrite(&art,sizeof art,1,out)==1 && !fclose(out));
 }
