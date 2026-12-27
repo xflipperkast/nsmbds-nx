@@ -132,6 +132,32 @@ void main(){
     int layerAlpha=255;
     int lower=rgb(halfword(pal)),upper=0;
     bool poly=engine==0 && word(0x260c)!=0;
+    // Continue only the outer terrain tile. Never mirror actors, pickups
+    // or the HUD into the unplayable columns outside a narrow room.
+    int border=engine==0?word(0x2620):0;
+    int gap=border-min(u,width-1-u);
+    if(gap>0 && poly && display==1 && (dc&128)==0){
+        // Wrap in 8.8 terrain coordinates so a zoomed tile still repeats
+        // every 16 source pixels. Bias by half a subpixel before truncation.
+        int stepX=max(1,signed16(32));
+        int phase=((gap-1)*stepX)&4095;
+        int edge=border+int((float(phase)+0.5)/float(stepX));
+        x=u<border?edge-43:width-1-edge-43;
+        int wall=(dc&1024)!=0?bg(2):-1;
+        int ink=wall;
+        // Some bonus rooms use solid black tiles beyond the doors.
+        x=u-43;
+        if(ink<=0 && (dc&2048)!=0)ink=bg(3);
+        if(ink<=0 && (dc&512)!=0)ink=bg(1);
+        ink=max(0,ink);
+        int shade=174-134*gap/43;
+        ink=packRGB((unpackRGB(ink)*shade)>>8);
+        int effect=(reg(80)>>6)&3;
+        if(effect>=2 && (reg(80)&4)!=0)ink=fade(ink,effect,min(16,reg(84)&31));
+        pixels[offset]=0xff000000u;
+        pixels[offset+mainWidth*192]=uint(ink)|0xff000000u;
+        return;
+    }
     if(display!=1 || (dc&128)!=0){
         lower=display==2 && (dc&128)==0?rgb(v16(4,((dc>>18)&3)*131072+2*(y*256+x))):0xffffff;
     }else{

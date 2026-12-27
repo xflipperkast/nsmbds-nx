@@ -18,6 +18,7 @@ static FrameSnapshot frame;
 const uint16_t *split_tiles;
 void video_lines(unsigned course,const uint32_t *scroll){
     frame.map=scroll[11];
+    frame.border=course?scroll[12]:0;
     frame.newer_mode=scroll[8];
     frame.newer_panels=(const uint16_t*)(uintptr_t)scroll[9];
     split_tiles=course?(const uint16_t*)(uintptr_t)scroll[2]:NULL;

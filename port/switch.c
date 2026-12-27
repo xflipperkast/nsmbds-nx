@@ -13,6 +13,7 @@
 #include "batch.h"
 #include "gpu2d.h"
 #include "settings.h"
+#include "editor.h"
 #include "versus.h"
 #include "newer.h"
 
@@ -293,10 +294,72 @@ static u32 multiplayer(u32 *order){
     timing.last=0;
     return result;
 }
+static bool editor_resume,editor_request,editor_retry;
+static unsigned checkpoint_x,checkpoint_y;
+static void resume_at_checkpoint(void *data){
+    unsigned *table=data;
+    uint16_t *entry=(uint16_t*)((uint8_t*)data+table[10]);
+    entry[0]=(checkpoint_x+3)*16;
+    entry[1]=(checkpoint_y+11)*16;
+}
+static void leave_editor_play(void){
+    editor_playing=false;editor_resume=true;
+    map_active=0;menu=course_active=wide_course=split_course=false;
+    startup=0;last_pixels=NULL;blocked=held_buttons(&pad);
+    longjmp(quit,2);
+}
+static u32 editor_run(void *data,void *terrain){
+    if(editor_retry){
+        editor_resume=false;editor_title=false;editor_playing=true;
+        return 1;
+    }
+    checkpoint_x=checkpoint_y=0;
+    editor_open(editor_resume);
+    editor_resume=editor_request=false;
+    unsigned prev=ds_buttons(held_buttons(&pad)),repeat=0;
+    bool touched=true;
+    menu=true;
+    int action=0;
+    while(!action){
+        if(!appletMainLoop())longjmp(quit,1);
+        padUpdate(&pad);
+        u64 b=held_buttons(&pad);
+        unsigned held=ds_buttons(b)|((b&HidNpadButton_ZL)?4096:0)|((b&HidNpadButton_ZR)?8192:0);
+        if(b&HidNpadButton_StickRLeft)held|=16384;
+        if(b&HidNpadButton_StickRRight)held|=32768;
+        if(b&HidNpadButton_StickR)held|=65536;
+        unsigned down=held&~prev;
+        if((held&240) && (prev&240)==(held&240)){
+            if(++repeat>=16 && !(repeat%4))down|=held&240;
+        }else repeat=0;
+        prev=held;
+        HidTouchScreenState state;
+        int x=-1,y=-1;
+        if(hidGetTouchScreenStates(&state,1) && state.count){
+            x=state.touches[0].x;y=state.touches[0].y;
+        }
+        action=editor_step(down,held,x,y,!touched && x>=0,data,terrain);
+        touched=x>=0;
+        if(!action)display_frame(last_pixels);
+    }
+    editor_active=menu=false;
+    blocked=held_buttons(&pad);timing.last=0;
+    return action>0?action:0;
+}
 static u32 input(u32 *touch){
     padUpdate(&pad);
     u64 b=held_buttons(&pad);
     if((b&HidNpadButton_Plus)&&(b&HidNpadButton_Minus))longjmp(quit,1);
+    if(editor_playing && course_active)editor_retry=false;
+    if(editor_playing && (padGetButtonsDown(&pad)&HidNpadButton_Minus))leave_editor_play();
+    if(editor_title && !menu){
+        HidTouchScreenState state;
+        if((padGetButtonsDown(&pad)&HidNpadButton_X) ||
+           (hidGetTouchScreenStates(&state,1) && state.count && state.touches[0].x>=982 &&
+            state.touches[0].x<1256 && state.touches[0].y>=628 && state.touches[0].y<696)){
+            editor_request=true;*touch=0;return 0;
+        }
+    }
     blocked&=b;
     b&=~blocked;
     if(versus_mode<2 && last_pixels && (padGetButtonsDown(&pad)&HidNpadButton_ZL)){
@@ -318,11 +381,13 @@ static u32 input(u32 *touch){
                 return 0;
             }
             if(selection==MOD && (down&HidNpadButton_A)){
+                if(editor_playing){mod_status="Return to the editor with Minus first.";continue;}
                 if(option[MOD]==newer_active){mod_status="Already active. Use Left / Right to switch.";continue;}
                 mod_status="Loading...";
                 display_frame(last_pixels);
                 mod_status=switch_mod();
                 if(mod_status)continue;
+                editor_title=editor_request=editor_resume=false;
                 end_match();
                 map_active=0;
                 menu=course_active=wide_course=split_course=false;
@@ -424,6 +489,20 @@ static void present_game(void){
 static u32 service(u32 event,u32 a,u32 b,u32 c){
     void *p=(void*)(uintptr_t)a;
     switch(event){
+    case 16:
+        editor_title=a && !newer_active && !versus_mode;
+        if(editor_title && (editor_request || editor_resume) && last_pixels)
+            return editor_run((void*)(uintptr_t)b,(void*)(uintptr_t)c);
+        if(!editor_title)editor_request=false;
+        return 0;
+    case 17:editor_retry=a && checkpoint_y;leave_editor_play();return 0;
+    case 18:{
+        void *data=(void*)(uintptr_t)b;
+        int ok=editor_area(a,data,(void*)(uintptr_t)c);
+        if(ok && !a && editor_retry)resume_at_checkpoint(data);
+        return ok;
+    }
+    case 19:checkpoint_x=a;checkpoint_y=b;return 0;
     case 13:return multiplayer(p);
     case 15:
         for(unsigned i=1;i<b && i<4;i++){
@@ -491,6 +570,7 @@ static u32 service(u32 event,u32 a,u32 b,u32 c){
     }
     case 2:trace(p,b);break;
     case 3:
+        if(editor_playing || editor_resume)return 1;
         if(!write_save(p,b)){
             strcpy(error,"Save failed. Check space on the SD card.");longjmp(quit,1);
         }
@@ -579,7 +659,7 @@ int main(int argc,char **argv){
     if(error[0]){
         trace(error,0);
         consoleInit(NULL);
-        printf("\n  NSMBDS_NX   /   0.1.34\n\n  %s\n\n  Press + to exit.\n",error);
+        printf("\n  NSMBDS_NX   /   0.1.41\n\n  %s\n\n  Press + to exit.\n",error);
         while(appletMainLoop()){padUpdate(&pad);if(padGetButtonsDown(&pad)&HidNpadButton_Plus)break;consoleUpdate(NULL);}
         consoleExit(NULL);
     }

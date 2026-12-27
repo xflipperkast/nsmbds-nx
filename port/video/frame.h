@@ -9,7 +9,7 @@ extern "C" {
 
 typedef struct FrameSnapshot {
     const uint16_t *newer_panels;
-    uint32_t newer_mode,map;
+    uint32_t newer_mode,map,border;
     uint16_t line1[192];
     int32_t line3[192];
     bool scroll1,scroll3,castle_bg,giant;

@@ -19,11 +19,12 @@ static const struct { const char *key,*name; int min,max,step; } rows[]={
     {"item_button","Reserve item",0,2,1},
     {"star_coins","Star Coins",0,1,1},
     {"lives","Lives",0,1,1},
+    {"room_edges","Shaded room edges",0,1,1},
     {"mod","Game",0,1,1}
 };
 bool newer_active;
 const char *mod_status;
-int option[OPTION_COUNT]={4,0,0,0,0,1,0,1,100,100,100,0,1,0,1,1};
+int option[OPTION_COUNT]={4,0,0,0,0,1,0,1,100,100,100,0,1,0,1,1,0,0};
 int fps,selection;
 bool menu,course_active;
 unsigned map_active;
@@ -71,7 +72,7 @@ Screen screen_bounds(int i){
 }
 
 static const struct {const char *name; int count; int ids[9];} tabs[]={
-    {"Display",7,{SCALE,LAYOUT,WIDE,HUD,GAP,SWAP,FILTER}},
+    {"Display",8,{SCALE,LAYOUT,WIDE,ROOM_EDGES,HUD,GAP,SWAP,FILTER}},
     {"Audio",3,{MASTER,MUSIC,EFFECTS}},
     {"Controls & HUD",5,{FPS,CORNER,STARS,LIVES,SKIP}},
     {"Controller",1,{ITEM}},
@@ -79,7 +80,7 @@ static const struct {const char *name; int count; int ids[9];} tabs[]={
 };
 static const char *names[]={"3D resolution","Screen layout","Screen spacing","Swap screens","Screen filtering",
     "FPS counter","FPS counter position","Automatic frame skip","Master volume","Music volume","Sound effects volume",
-    "Widescreen","Level HUD","Use reserve item","Star Coins","Lives","Game"};
+    "Widescreen","Level HUD","Use reserve item","Star Coins","Lives","Shaded room edges","Game"};
 static const char *details[]={
     "Internal resolution for deko3d polygons","Arrange the two DS displays outside widescreen play",
     "Space between stacked screens","Reverse the displays in DS layouts","Choose how the final image is scaled",
@@ -87,7 +88,8 @@ static const char *details[]={
     "All game audio","Background music and jingles","Actions, voices and menu sounds",
     "Widen the camera in levels and on world maps","Show the reserve item and counters in widescreen",
     "Replaces the selected shortcut during levels","Include collected coins in the level HUD",
-    "Include remaining lives in the level HUD","Left / Right to choose, A to restart"
+    "Include remaining lives in the level HUD","Fill narrow rooms with shaded sides in widescreen",
+    "Left / Right to choose, A to restart"
 };
 int page;
 void settings_page(int d){
@@ -242,8 +244,15 @@ void settings_draw(uint32_t *pixels){
         box(178,467,176,99,7,0x0b1322ff);
         for(int i=0;i<2;i++){
             Screen b=screen_bounds(i);
-            if(option[WIDE] && selection==WIDE)b=i?(Screen){0}:(Screen){0,0,1280,720};
+            if(option[WIDE] && (selection==WIDE || selection==ROOM_EDGES))b=i?(Screen){0}:(Screen){0,0,1280,720};
             if(b.w)box(179+b.x*11/80,468+b.y*11/80,b.w*11/80-2,b.h*11/80-2,0,i?0x657d94ff:accent);
+        }
+    }
+    if(selection==ROOM_EDGES && option[WIDE] && option[ROOM_EDGES]){
+        for(int i=0;i<22;i++){
+            uint32_t shade=0x102032ff+i*0x01030300;
+            box(179+i,468,1,97,0,shade);
+            box(352-i,468,1,97,0,shade);
         }
     }
     label(420,217,30,white,tabs[page].name,false);
@@ -285,3 +294,7 @@ void settings_draw(uint32_t *pixels){
     label(649,617,19,muted,selection==MOD?"A   Restart":"A   Change",false);
     label(907,617,19,accent,"B   Resume",false);
 }
+
+#if defined(__SWITCH__) || defined(EDITOR_TEST)
+#include "editor_ui.inc"
+#endif

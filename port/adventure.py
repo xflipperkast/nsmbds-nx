@@ -53,6 +53,13 @@ def adventure(p,s):
             a='s32 '+boss+'::TryInitOnCreate() {'
             if a in s:
                 return 'extern "C" unsigned nx_boss;\n'+s.replace(a,a+'\n    nx_boss=1;')
+    if p.name=='tile_contact.cpp':
+        # The first entrant already resolved the shared slot's destination.
+        a='        if (ResolveEntryAtPositionForSlot(position->x, position->y + 0x1000, mOwnerSlot) != 0) {'
+        assert s.count(a)==1
+        return 'extern "C" int nx_same_door(int,int);\n'+s.replace(a,'''        if(nx_same_door(position->x,position->y))
+            return gDoorEntranceResultByTileValue[tileValue & 0xff];
+'''+a)
     if p.name=='course_entries.cpp':
         a='u32 ResolveEntryAtPositionForSlot(s32 positionX, s32 positionY, s32 slot) {'
         return 'extern "C" int nx_entry_locked();\n'+s.replace(a,a+'\n    if(nx_entry_locked())return 0;')
@@ -121,7 +128,7 @@ static void nx_pole_contact(Collider *pole,Collider *actor){
         return out;
     }''')
     s='''extern "C" unsigned nx_party,nx_skin,nx_pads[4],nx_lives[4];
-extern "C" unsigned nx_dead,nx_held,nx_leader;
+extern "C" unsigned nx_dead,nx_held,nx_leader,nx_powers[4];
 extern "C" unsigned nx_roster[4],nx_dying[4];
 extern "C" unsigned nx_mode(unsigned);
 extern "C" void nx_title(unsigned);
@@ -217,7 +224,16 @@ static unsigned nx_model_id(unsigned id){return nx_skin ? (id&65535)+0x7000 : id
         }else livesRemaining=RemoveLifeFromSlot(slot);
 '''+s[j:]
         a='void SlotPlayerState::RecordPowerForSlot() {'
-        s=s.replace(a,a+'\n    if(nx_party && (mCreationParam&768))return;')
+        i=s.index(a)
+        j=s.index('\n}',i)
+        record=s[i:j].replace('    s32 slot = mOwnerSlot;\n','').replace('SetSlotPower(slot, ','savePower(')
+        assert record.count('savePower(')==3
+        s=s[:i]+record.replace(a,a+'''
+    auto savePower=[this](s8 value){
+        unsigned index=(mCreationParam>>8)&3;
+        if(nx_party && index)nx_powers[index]=(nx_dead&(1u<<index))?0:value;
+        else SetSlotPower(mOwnerSlot,value);
+    };''')+s[j:]
         a='void SlotPlayerState::RefreshInputBits() {'
         s=s.replace(a,a+'''
     unsigned guest=(mCreationParam>>8)&3;
@@ -237,6 +253,10 @@ struct NxSkinScope {
 '''+s
         for a in ('BOOL SlotPlayer::TryCreateModelsOrLocateTexture() {','void SlotPlayer::DrawModel(BOOL drawFlag) {'):
             s=s.replace(a,a+'\n    NxSkinScope skin(mCreationParam);')
+        a='    slotPlayer->mPower = GetSlotPower(slotPlayer->mOwnerSlot);'
+        assert s.count(a)==1
+        s=s.replace(a,'''    unsigned member=(mCreationParam>>8)&3;
+    slotPlayer->mPower=nx_party && member?nx_powers[member]:GetSlotPower(slotPlayer->mOwnerSlot);''')
         # Both colliders get a callback. Resolve the pair once in roster order
         # because all Adventure players share campaign slot zero.
         a='    s32 firstHalfOverlapColumn = self->mHalfOverlapColumns[0];'
@@ -247,17 +267,36 @@ struct NxSkinScope {
            (nx_dead&((1u<<i)|(1u<<j))))return;
     }
 '''+a)
+        # Skip vertical player contact before power reactions or a head bounce.
+        a='    gContactSide = firstObject->ComputeContactSide(secondObject);'
+        assert s.count(a)==1
+        s=s.replace(a,a+'''
+    if ((gContactSide == SLOT_PLAYER_CONTACT_SIDE_Y_LESS ||
+         gContactSide == SLOT_PLAYER_CONTACT_SIDE_Y_GREATER) &&
+        ((firstObject->mContactFlags | secondObject->mContactFlags) & SLOT_PLAYER_CONTACT_CENTER_UNDER_SURFACE))
+        return;''')
         i=s.index('BOOL SlotPlayer::AdvanceEnterPipeDown(')
         s=s[:i]+Path(__file__).with_name('party.inc').read_text()+'\n'+s[i:]
         for action in ('AdvanceEnterPipeDown','AdvanceEnterPipeUp','AdvanceEnterPipeLeft','AdvanceEnterPipeRight','StartEnterDoor'):
             i=s.index('SlotPlayer::'+action+'(')
             j=s.index('RequestPauseOtherSlotObjects();',i)
             assert j<s.index('\n}',i)
-            s=s[:j]+'if(nx_party)party_enter(this);else '+s[j:]
+            call='party_enter(this,true)' if action=='StartEnterDoor' else 'party_enter(this)'
+            s=s[:j]+'if(nx_party)'+call+';else '+s[j:]
         a='void SlotPlayer::StartEntranceOrEndLevel(s32 unusedValue) {'
         s=s.replace(a,a+'''
     if(nx_party && passage.owner){
-        if(this!=passage.owner)return;
+        if(this!=passage.owner){
+            if(passage.door){
+                mCollider.RemoveFromColliderList();
+                mIsVisible=0;
+                passage.inside|=1u<<((mCreationParam>>8)&3);
+#ifndef __aarch64__
+                nx_log("door joined",passage.inside);
+#endif
+            }
+            return;
+        }
         if(passage.ticks){
             passage.ready=true;
             mCollider.RemoveFromColliderList();
@@ -303,7 +342,7 @@ struct NxSkinScope {
     if(nx_party)nx_party_y[(mCreationParam>>8)&3]=mPos.y;
 #endif
     unsigned guest=(mCreationParam>>8)&3;
-    if(nx_party && passage.owner==this && passage.ready)return TRUE;
+    if(nx_party && ((passage.owner==this && passage.ready) || (passage.inside&(1u<<guest))))return TRUE;
     if(nx_party && (nx_dead&(1u<<guest))){
         mCollider.RemoveFromColliderList();
         if(nx_dying[guest]){

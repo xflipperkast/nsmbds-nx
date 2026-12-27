@@ -265,6 +265,30 @@ static bool particle_grid(const GpuVertex *v,unsigned remaining){
     return true;
 }
 
+// The last two underwater light grids are translucent A5I3 sheets.
+// Draw them at output resolution only if nothing opaque can cover them.
+// Keep the original draw order and depth test for every other batch.
+unsigned batch_water_start(void){
+    unsigned first=batch.count,layers=0;
+    while(first>batch.opaque){
+        const GpuVertex *v=&batch.vertices[first-3];
+        unsigned id=v->attr>>24,style=v->attr&0xffffff;
+        if((id!=10 && id!=11) || (style!=0x168080 && style!=0x1e8080) ||
+           (v->format&0x3fff0000)!=0x1a430000)break;
+        for(int i=0;i<3;i++){
+            if(v[i].w<=0 || v[i].z> -0.98f*v[i].w)return batch.count;
+        }
+        layers|=1u<<(id-10);
+        first-=3;
+    }
+    if(layers!=3)return batch.count;
+    for(unsigned i=9;i<batch.opaque;i++){
+        const GpuVertex *v=&batch.vertices[i];
+        if(v->w<=0 || v->z<= -0.98f*v->w)return batch.count;
+    }
+    return first;
+}
+
 // Three full-screen triangles provide the background, foreground and
 // independent second screen. Polygon lists start at vertex nine.
 bool batch_prepare(const Gx3dFrame *g, bool top, uint16_t brightness) {

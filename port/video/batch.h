@@ -21,4 +21,5 @@ extern bool wide_course;
 extern bool split_course;
 extern const uint16_t *split_tiles;
 void video_lines(unsigned course,const uint32_t *scroll);
+unsigned batch_water_start(void);
 bool batch_prepare(const Gx3dFrame *g, bool top, uint16_t brightness);

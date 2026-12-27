@@ -9,7 +9,9 @@ cd "$work"
 tar -C "$repo/decomp" -cf - src include libs | tar -xf - -C decomp
 cp -r "$repo/port" .
 gcc -Wall -Wextra -O2 port/settings.c port/test_settings.c -o check-settings
+gcc -Wall -Wextra -O2 -DEDITOR_TEST port/test_editor.c port/editor.c -o check-editor
 scratch=$(mktemp -d)
+(cd "$scratch" && "$OLDPWD/check-editor" "$rom")
 (cd "$scratch" && "$OLDPWD/check-settings")
 rm "$scratch/NSMBDS_NX.ini"
 rmdir "$scratch"
@@ -34,8 +36,16 @@ cd test
 grep -v 'exit_abort_and_flush' game.rsp >test.rsp
 gcc -m32 -pthread -no-pie -fno-pie -static -O2 -g -fno-strict-aliasing -ffunction-sections -fdata-sections \
     -I../port/video -Wl,--defsym=SDK_IRQ_STACKSIZE=0x1000,--gc-sections \
-    ../port/runtime.c ../port/video/*.c ../port/layers.c ../port/sound.c ../port/versus.c ../port/test.c pointers.S @test.rsp -lm -o game
+    ../port/runtime.c ../port/video/*.c ../port/layers.c ../port/sound.c ../port/versus.c ../port/test.c ../port/editor.c pointers.S @test.rsp -lm -o game
 ./game "$rom" 4800
+# Title -> custom native course, including floor collision and the goal sequence.
+for theme in {1..42}; do
+    end=1740
+    if [[ $theme == 8 ]]; then end=3540; fi
+    NX_EDIT_TEST=$theme NX_EDIT_CLEAR=1 NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 30 ./game "$rom" "$end" 2>"editor-$theme.log"
+    grep -q 'custom exit' "editor-$theme.log"
+done
+NX_EDIT_TEST=1 NX_EDIT_ITEMS=1 NSMB_BATCH_TEST=1 timeout 30 ./game "$rom" 540 2>editor-items.log
 if [ -f "$patch" ]; then
     NSMB_NEWER_TEST=1 timeout 60 ./game ../combined.nds 4650 2>&1 | tee newer-test.log
     python3 ../port/verify_newer.py ../newer-test.nds newer-test.log
@@ -80,8 +90,10 @@ if [ -f "$patch" ]; then
 221 3 0 -1 -1
 222 6 0 3264 845
 223 19 0 -1 -1
+224 2 2 -1 -1
+225 13 1 -1 -1
 EOF
-    diff <(seq 206 223 | sed 's/$/ 0/') newer-scenes.txt
+    diff <(seq 206 225 | sed 's/$/ 0/') newer-scenes.txt
     test "$(grep -c 'red coin enabled 00000001' room-214.log)" -ge 4
     for effect in 001d0004 001d0005 001d0001 001d000b 00190000 00190004 001d000d 001d0006; do
         grep -Eq "Newer intro effect +$effect" newer-luigi.log
@@ -116,6 +128,10 @@ grep -q 'secret pole grabbed' secret-wide.log
 for cave in 1 2; do
     NSMB_CAVE_TEST=$cave NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 2850 2>"cave-$cave.log"
 done
+# Underwater light layers, including a depth occlusion fallback.
+for room in 13 45 49; do
+    NSMB_SWIM_TEST=$room NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 3120 2>"swim-$room.log"
+done
 # Check both edges on every tick of a walk through lava, water and poison.
 for room in 17 34 66; do
     NSMB_LIQUID_TEST=$room NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 2940 2>"liquid-$room.log"
@@ -127,6 +143,11 @@ timeout 60 ./game "$rom" 3300 item
 timeout 45 ./game "$rom" 1200 mini
 NSMB_BATCH_TEST=1 timeout 60 ./game "$rom" 3600
 NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 3600
+# Join the same tower door in either order before the forced follow.
+for first in 1 2; do
+    NSMB_DOOR_TEST=$first NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 3600 adventure 2 2>"door-$first.log"
+    grep -q 'door joined' "door-$first.log"
+done
 for players in 2 3 4; do
     NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 4100 adventure "$players"
 done

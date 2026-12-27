@@ -14,6 +14,19 @@ int main(void){
     settings_page(1);
  }
  assert(page==0 && selection==SCALE);
+ assert(!option[ROOM_EDGES]);
+ FILE *legacy=fopen("NSMBDS_NX.ini","w");
+ assert(legacy);
+ fputs("solo_widescreen=1\nresolution=8\n",legacy);
+ fclose(legacy);
+ settings_load();
+ assert(!option[ROOM_EDGES] && option[WIDE] && option[SCALE]==8);
+ selection=WIDE;
+ settings_move(1);
+ assert(selection==ROOM_EDGES);
+ settings_change(1);
+ assert(option[ROOM_EDGES] && option[WIDE]);
+ settings_draw(panel);
  course_active=true;
  option[WIDE]=1;
  assert(screen_bounds(0).w==1280 && screen_bounds(1).w==0);

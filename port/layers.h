@@ -5,4 +5,4 @@ typedef struct {
     unsigned left[12],right[12];
     bool black;
 } LayerBounds;
-void upload_layers(const FrameSnapshot *frame,void *dst,LayerBounds *bounds);
+void upload_layers(const FrameSnapshot *frame,void *dst,LayerBounds *bounds,bool room_edges);

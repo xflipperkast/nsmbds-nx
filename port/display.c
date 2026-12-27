@@ -3,6 +3,7 @@
 #include <string.h>
 #include "batch.h"
 #include "settings.h"
+#include "editor.h"
 #include "layers.h"
 enum { SPLIT_SCALE=5, MAX_W=SPLIT_WIDTH*SPLIT_SCALE, MAX_H=192*8, TARGET_H=MAX_H+192 };
 _Static_assert(MAX_W>=342*8,"supersampled solo view must fit");
@@ -147,7 +148,7 @@ static void draw_scene(int slot,bool capture){
     memcpy(dkMemBlockGetCpuAddr(geometry),batch.vertices,vb);
     u32 first=2*batch.width*192+PIXELS;
     memcpy((uint32_t*)dkMemBlockGetCpuAddr(texels)+first,batch.pixels+first,pb-first*4);
-    upload_layers(f,dkMemBlockGetCpuAddr(upload),&bounds);
+    upload_layers(f,dkMemBlockGetCpuAddr(upload),&bounds,wide && !map && option[ROOM_EDGES]);
     const DkShader *compute=&layers;
     dkCmdBufBindShaders(cmd,DkStageFlag_Compute,&compute,1);
     dkCmdBufBindStorageBuffer(cmd,DkStage_Compute,0,dkMemBlockGetGpuAddr(upload),LAYER_BYTES);
@@ -210,8 +211,9 @@ static void draw_scene(int slot,bool capture){
     dkCmdBufBindBlendState(cmd,0,&blend);
     depth.depthWriteEnable=0;
     dkCmdBufBindDepthStencilState(cmd,&depth);
-    if(batch.count>batch.opaque)
-        dkCmdBufDraw(cmd,DkPrimitive_Triangles,batch.count-batch.opaque,1,batch.opaque,0);
+    unsigned water=wide && !map && scale>4?batch_water_start():batch.count;
+    if(water>batch.opaque)
+        dkCmdBufDraw(cmd,DkPrimitive_Triangles,water-batch.opaque,1,batch.opaque,0);
     depth.depthTestEnable=0;
     dkCmdBufBindDepthStencilState(cmd,&depth);
     if(simple){
@@ -262,6 +264,10 @@ static void draw_scene(int slot,bool capture){
         dkCmdBufBarrier(cmd,DkBarrier_Full,DkInvalidateFlags_Image);
         dkColorStateSetBlendEnable(&color,0,true);
         dkCmdBufBindColorState(cmd,&color);
+        // Same texture scroll and alpha, after the 3D resolve but below
+        // the foreground tiles, counters and HUD.
+        if(water<batch.count)
+            dkCmdBufDraw(cmd,DkPrimitive_Triangles,batch.count-water,1,water,0);
         // Centre exactly 256 x 192 DS pixels in 960 x 720. The remaining
         // background spans the full width, including fractional edge texels.
         DkViewport vp={-1.25f,0,1282.5f,720,0,1};
@@ -339,8 +345,9 @@ static void composite(int slot,uint32_t *pixels,int h,DkImageRect r,DkImageRect 
 static void overlay(int slot){
     static uint32_t bitmap[PANEL_W*PANEL_H];
     bool hud=fullscreen_course() && option[HUD];
-    if(menu){
-        settings_draw(bitmap);
+    if(menu || editor_title || editor_active){
+        if(editor_active || (!menu && editor_title))editor_draw(bitmap);
+        else settings_draw(bitmap);
         DkImageRect r={0,0,0,1280,720,1};
         composite(slot,bitmap,720,r,r,true);
         return;
@@ -384,7 +391,7 @@ void display_frame(const void*pixels){
     (void)pixels;
     bool capture=!menu && (video_snapshot()->io[0x67]&128);
     draw_scene(slot,capture);
-    if(menu||option[FPS]||fullscreen_map())overlay(slot);
+    if(menu||editor_title||editor_active||option[FPS]||fullscreen_map())overlay(slot);
     dkQueueSubmitCommands(queue,dkCmdBufFinishList(cmd));
     dkQueueSignalFence(queue,&entry->fence,true);
     entry->submitted=true;

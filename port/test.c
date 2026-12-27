@@ -32,7 +32,7 @@ static unsigned tower_arrival,tower_entry,boss_entry,save_prompt;
 int nx_test_room=-1,nx_test_entry=255,nx_test_x=-1,nx_test_y=-1;
 int nx_world2_test;
 static int room_case;
-static int cave_test,secret_test;
+static int cave_test,secret_test,swim_test,door_test;
 static int scan_rooms,choose_luigi,check_vine,hammer_test,pipe_test,align_test,liquid_test;
 static unsigned intro_audio;
 // Snapshot the map once, then let each room load its own graphics, sound
@@ -71,7 +71,7 @@ static void check_empty_bg0(void){
         gpu_frame=mode&1;
         f.io[0]=(mode&2)?8:0;
         f.io[1]=f.io[0x1001]=31;
-        upload_layers(&f,data,&bounds);
+        upload_layers(&f,data,&bounds,false);
         if(data[1]!=(mode==2?30:31) || data[0x1001]!=31 || f.io[1]!=31)_Exit(89);
     }
     gpu_frame=false;
@@ -184,8 +184,14 @@ static void check_wide_sprites(void){
     LayerBounds bounds;
     const FrameSnapshot *f=video_snapshot();
     int margin=(batch.width-256)/2;
-    upload_layers(f,upload,&bounds);
-    if(!vs_test && !mini && !nx_tower_test && !liquid_test && !cave_test && !secret_test && frames==2820){
+    if(f->border){
+        upload_layers(f,upload,&bounds,false);
+        if(upload[0x2620/4])_Exit(138);
+    }
+    upload_layers(f,upload,&bounds,true);
+    if(upload[0x2620/4]!=f->border || f->border>43)_Exit(131);
+    if(f->border && (batch.width!=342 || bounds.left[0] || bounds.right[0]!=342))_Exit(132);
+    if(!vs_test && !mini && !nx_tower_test && !liquid_test && !cave_test && !secret_test && !swim_test && !getenv("NX_EDIT_TEST") && frames==2820){
         if(!upload[0x2614/4])_Exit(35);
         check_castle_background(f);
     }
@@ -204,7 +210,46 @@ static void check_wide_sprites(void){
     }
 }
 int Abs(int n){return abs(n);}
+#include "editor.h"
+static int edit_test,edit_active,edit_room,edit_visits,edit_checks;
+static Level edit_level;
 unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
+    if(event==16){
+        if(!edit_test || !a)return 0;
+        level_new(&edit_level);
+        Room *r=edit_level.rooms;
+        r->theme=edit_test-1;
+        if(getenv("NX_LINK")){
+            int kind=atoi(getenv("NX_LINK"));
+            if(kind==1){r->grid[16][2]=UNDERPIPE;r->sy=15;}
+            if(kind==2)r->grid[18][2]=VINE;
+            if(kind==4){r->grid[18][6]=CHECKPOINT;memset(r->grid[19]+10,0,10);}
+            if(kind==3){r->grid[18][6]=CHECKPOINT;r->grid[18][10]=CHECKPOINT;}
+            if(kind>=64)r->grid[14][2]=kind;
+            for(int i=1;i<=2;i++){edit_level.rooms[i].gx=6;edit_level.rooms[i].sx=6;edit_level.rooms[i].sy=15;}
+        }
+        if(getenv("NX_EDIT_ART")){
+            int id=atoi(getenv("NX_EDIT_ART"));
+            if(id>=FLOWER && id<=FENCE)r->grid[19-part_height(id)][9]=id;
+            if(id>EMPTY && id<START)r->grid[id==PIPE?16:id==THWOMP?13:id==STARCOIN?15:18][9]=id;
+        }
+        if(getenv("NX_EDIT_ITEMS")){
+            for(int id=GROUND;id<=PIPE;id++)r->grid[13][id+3]=id;
+            for(int id=GOOMBA;id<=STARCOIN;id++)if(id!=FISH)r->grid[18][12+(id-GOOMBA)*4]=id;
+        }
+        if(level_build(&edit_level,(void*)0x98000000u,(void*)b,(void*)c))_Exit(152);
+        fprintf(stderr,"custom start %d at %u\n",edit_test,frames);
+        edit_active=1;
+        return 1;
+    }
+    if(event==18){
+        edit_room=a;edit_visits++;
+        fprintf(stderr,"custom area %d at %u\n",a,frames);
+        return !level_area(&edit_level,a,(void*)0x98000000u,(void*)b,(void*)c);
+    }
+    if(event==19){fprintf(stderr,"check %u %u\n",a,b);edit_checks++;return 0;}
+    if(event==17 && getenv("NX_LINK") && atoi(getenv("NX_LINK"))==4)_Exit(a && edit_checks==1?0:157);
+    if(event==17){fprintf(stderr,"custom exit %u\n",frames);_Exit(getenv("NX_EDIT_CLEAR") && frames>1400?0:155);}
     if(event==13){
         if(adventure==2){((unsigned*)a)[1]=3;((unsigned*)a)[3]=1;}
         return adventure?adventure:1;
@@ -213,6 +258,7 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
         if(b!=adventure || b>4)_Exit(40);
         unsigned *keys=(unsigned*)a;
         for(unsigned i=1;i<b;i++){
+            if(door_test){keys[i]=frames>(door_test==1?3260:3180)?64:0;continue;}
             unsigned start=3180+i*70;
             keys[i]=frames>=start && frames<start+25;
             if(frames==start)memcpy(baseline_y,nx_party_y,sizeof baseline_y);
@@ -282,6 +328,34 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
                 signal_frames=0;
             }
             unsigned *pixels=video_frame();
+            if(edit_test && getenv("NX_EDIT_ART") && frames==limit){
+                static unsigned plane[256*192],obj[256*192];
+                const FrameSnapshot *f=video_snapshot();
+                gpu2d_render_part(f,true,2|8|GPU2D_KEEP_BD,plane,NULL,0);
+                if(fwrite(plane,sizeof plane,1,stdout)!=1)exit(154);
+                gpu2d_render_part(f,true,4,plane,NULL,0);
+                if(fwrite(plane,sizeof plane,1,stdout)!=1)exit(154);
+                soft3d_render_rows(gx3d_displayed(),plane,0,192);
+                gpu2d_render_part(f,true,GPU2D_KEEP_OBJ,obj,NULL,0);
+                for(int i=0;i<256*192;i++){
+                    if(plane[i]>>24)plane[i]|=0xff000000;
+                    else plane[i]=obj[i];
+                }
+                if(fwrite(plane,sizeof plane,1,stdout)!=1)exit(154);
+                exit(0);
+            }
+            if(swim_test && frames>=2820){
+                unsigned first=batch_water_start();
+                if(!gpu_frame || batch.width!=342 || first>=batch.count || first<batch.opaque)_Exit(129);
+                if(batch.opaque>9){
+                    GpuVertex *v=batch.vertices+9;
+                    float z=v->z;
+                    v->z=-v->w;
+                    if(batch_water_start()!=batch.count)_Exit(130);
+                    v->z=z;
+                }
+                fprintf(stderr,"water grid triangles %u\n",(batch.count-first)/3);
+            }
             if(liquid_test && frames>=2800)check_liquid(liquid_test==66?24:31,liquid_test==17);
             if(nx_tower_test && newer_test && tower_entry && !gpu_enabled && frames==tower_entry+15){
                 unsigned black=0;
@@ -289,7 +363,7 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
                 if(black<5000 || black>47000)_Exit(110);
             }
             // Tower runs are on the 2D level card at the usual map sample.
-            if(gpu_enabled && ((!mini && !vs_test && (frames==240 || (frames==2340 && !nx_tower_test) || frames==3420)) ||
+            if(!edit_test && gpu_enabled && ((!mini && !vs_test && (frames==240 || (frames==2340 && !nx_tower_test) || frames==3420)) ||
                                (mini && startup && frames==1200)) && !gpu_frame)_Exit(10);
             if(gpu_frame){
                 if(wide_course && batch.top && batch.width!=(split_course?SPLIT_WIDTH:342))_Exit(13);
@@ -381,6 +455,25 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
             }
             return keys|((vs_test==1 && b)?65536:0);
         }
+        if(edit_test){
+            extern int gSlotViewCenterPos[];
+            if(frames%60==0)fprintf(stderr,"custom %d %u %u %d %d\n",edit_active,frames,b,gSlotViewCenterPos[1]/4096,-gSlotViewCenterPos[2]/4096);
+            if(getenv("NX_LINK")){
+                int kind=atoi(getenv("NX_LINK"));
+                if(frames>=limit)_Exit(kind==3?edit_checks!=2:kind>=64?0:edit_visits<6 || edit_room);
+                if(kind==3 || kind==4)return frames>520?16:0;
+                if(edit_room)return 128;
+                if(edit_visits>4)return 0;
+                if(kind==1)return 128;
+                return frames>520?64|(kind>=64 && frames<550):0;
+            }
+            if(frames>=limit)_Exit(!edit_active || !b || getenv("NX_EDIT_CLEAR") ||
+                gSlotViewCenterPos[2]/4096!=-480?153:0);
+            if(getenv("NX_EDIT_CLEAR") && frames>520)
+                return (wide_course<<16)|16|2048|(edit_test==8?
+                    (gSlotViewCenterPos[1]>1260*4096 && frames%18==0):(frames>938 && frames<964));
+            return wide_course<<16;
+        }
         if(adventure && frames==3180){
             if(nx_party!=adventure || !wide_course)_Exit(41);
             for(unsigned i=0;i<adventure;i++){
@@ -389,7 +482,13 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
             }
             if(gx3d_displayed()->polygon_count<300*adventure)_Exit(44);
         }
-        if(adventure && frames>=3430 && frames<=4100 && limit>=4100){
+        if(door_test && frames>=3120){
+            extern int gCurrentFlatItemIndex;
+            if(frames==3450 && gCurrentFlatItemIndex!=15)_Exit(137);
+            if(frames<limit)return (wide_course<<16)|(frames>(door_test==1?3180:3260)?64:0);
+            if(gCurrentFlatItemIndex!=15)_Exit(137);
+        }
+        if(!door_test && adventure && frames>=3430 && frames<=4100 && limit>=4100){
             int failure=nx_party_probe(frames-300);
             if(failure)_Exit(failure);
         }
@@ -435,6 +534,7 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
                 if(gLivesRemaining[0]!=6 || gScores[0]<200)_Exit(103);
             }
             if(scan_rooms || choose_luigi){
+                if(scan_rooms && wide_course && (room_case==224 || room_case==225) && video_snapshot()->border!=43)_Exit(139);
                 if(scan_rooms && wide_course && room_case>=216 && room_case<=221){
                     extern int gCurrentViewLeft,gViewWidth[],gSlotRectLeftRightFixed[2][2];
                     int pad=43*(gViewWidth[0]>>8);
@@ -442,8 +542,9 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
                     int lo=gSlotRectLeftRightFixed[0][0],hi=gSlotRectLeftRightFixed[0][1];
                     fprintf(stderr,"wide span %d..%d, room %d..%d\n",left,right,lo,hi);
                     if(room_case==218){
-                        if(left+right!=lo+hi || right-left<=hi-lo)_Exit(121);
-                    }else if(room_case==216 || room_case==221){
+                        if(left+right!=lo+hi || right-left<=hi-lo || video_snapshot()->border!=43)_Exit(121);
+                    }else if(video_snapshot()->border)_Exit(133);
+                    else if(room_case==216 || room_case==221){
                         if(left!=lo || right>hi)_Exit(122);
                     }else if(right!=hi || left<lo)_Exit(123);
                 }
@@ -523,6 +624,10 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
             if(b && gCurrentFlatItemIndex==15 && !boss_entry){
                 boss_entry=frames;
                 fprintf(stderr,"Boss entry %u\n",frames);
+            }
+            if(boss_entry && frames==boss_entry+120 && gpu_enabled && getenv("NSMB_WIDE_TEST")){
+                fprintf(stderr,"boss room border %u\n",video_snapshot()->border);
+                if(video_snapshot()->border!=43)_Exit(134);
             }
             if(boss_entry && frames==boss_entry+240)nx_boss_hit=1;
             return (wide_course<<16)|(tower_entry?(!boss_entry && frames%20<12?64:0):
@@ -614,6 +719,7 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
             if(frames==1080 && video_snapshot()->newer_mode!=15)_Exit(75);
             return frames%60<4;
         }
+        if(swim_test && frames>2640)return (wide_course<<16)|(frames>2920?16:0);
         if(secret_test && frames>2640){
             // Walk from the actual exit pipe. Starting beside the flag
             // bypasses the initial object scan that used to miss it.
@@ -680,6 +786,7 @@ int main(int argc,char**argv){
     if(argc<2)return 1;
     if(argc>2)limit=atoi(argv[2]);
     args=argv;
+    if(getenv("NX_EDIT_TEST"))edit_test=atoi(getenv("NX_EDIT_TEST"));
     mini=argc>3 && !strcmp(argv[3],"mini");
     if(argc>4 && !strcmp(argv[3],"adventure")){
         adventure=atoi(argv[4]);
@@ -697,6 +804,12 @@ int main(int argc,char**argv){
     if(save_fd<0)return 5;
     void*base=(void*)0x82000000u;
     newer_test=getenv("NSMB_NEWER_TEST")!=NULL;
+    if(getenv("NSMB_SWIM_TEST")){
+        swim_test=nx_test_room=atoi(getenv("NSMB_SWIM_TEST"));
+        nx_test_entry=0;
+    }
+    if(getenv("NSMB_DOOR_TEST"))door_test=atoi(getenv("NSMB_DOOR_TEST"));
+    if(door_test){nx_test_room=14;nx_test_entry=0;nx_test_x=320;nx_test_y=200;}
     secret_test=!newer_test && getenv("NSMB_SECRET_TEST");
     if(secret_test){nx_test_room=4;nx_test_entry=1;}
     pipe_test=!newer_test && getenv("NSMB_PIPE_TEST");

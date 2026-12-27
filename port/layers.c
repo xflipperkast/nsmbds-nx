@@ -12,7 +12,8 @@ typedef struct {
     uint32_t terrain,castle_bg;
     uint32_t panels;
     uint32_t title_alpha;
-    uint8_t pad[224];
+    uint32_t border;
+    uint8_t pad[220];
     VramMap pages;
     uint8_t reserved[0x900-sizeof(VramMap)];
     uint32_t sprites[2][12][(SPLIT_WIDTH+15)/16][4];
@@ -21,6 +22,7 @@ typedef struct {
 _Static_assert(__builtin_offsetof(LayerInput,info)==0x6600,"sprite offset");
 _Static_assert(__builtin_offsetof(LayerInput,terrain)==0x2610,"terrain offset");
 _Static_assert(__builtin_offsetof(LayerInput,castle_bg)==0x2614,"castle background offset");
+_Static_assert(__builtin_offsetof(LayerInput,border)==0x2620,"room border offset");
 _Static_assert(__builtin_offsetof(LayerInput,pages)==0x2700,"page offset");
 static void bins(LayerInput *in,int e,LayerBounds *b,const int16_t *sprite_x,bool map){
     static const int w[12]={8,16,32,64,16,32,32,64,8,8,16,32};
@@ -57,7 +59,7 @@ static void bins(LayerInput *in,int e,LayerBounds *b,const int16_t *sprite_x,boo
         }
     }
 }
-void upload_layers(const FrameSnapshot *f,void *dst,LayerBounds *b){
+void upload_layers(const FrameSnapshot *f,void *dst,LayerBounds *b,bool room_edges){
     static LayerInput in;
     memset(&in,0,sizeof in);
     memcpy(in.io,f->io,sizeof f->io);
@@ -72,8 +74,9 @@ void upload_layers(const FrameSnapshot *f,void *dst,LayerBounds *b){
     in.scroll3=f->scroll3;
     in.castle_bg=f->castle_bg;
     in.width=batch.width;
+    in.border=room_edges && in.width==342?f->border:0;
     in.poly=gpu_frame;
-    bool full=(in.io[1]&224) || ((in.io[80]&129)==129);
+    bool full=in.border || (in.io[1]&224) || ((in.io[80]&129)==129);
     for(int i=1;i<4;i++)if((in.io[1]&(1<<i)) && (in.io[8+i*2]&3)<(in.io[8]&3))full=true;
     b->black=gpu_frame && !(in.io[1]&14) && !(in.palette[0]|in.palette[1]);
     for(int j=0;j<12;j++){b->left[j]=full?0:in.width;b->right[j]=full?in.width:0;}

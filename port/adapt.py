@@ -96,6 +96,28 @@ extern "C" void nx_title_reset(),nx_title_frame(unsigned);
         # A title course always uses the explicit area and entrance. Never
         # substitute a checkpoint from the currently selected save.
         s='extern "C" unsigned nx_demo;\n'+s.replace('if (IsRememberedCourseCurrent()) {','if (!nx_demo && IsRememberedCourseCurrent()) {')
+    if p.name=='frame_counter.cpp' and 'BOOL TryLoadCourseTables(' in s:
+        a='    if (flatIndex < 185 && gCourseTableFileIds[flatIndex] != FILE_TABLE_ENTRY_END_FILE_ID) {'
+        assert a in s
+        s='extern "C" unsigned nx_custom,nx_level[];\nextern "C" void nx_load_area(unsigned);\n'+s.replace(a,'''    if(nx_custom){nx_load_area(flatIndex);courseFileData=(CourseFileTableEntry*)nx_level;}
+    else '''+a)
+    if str(p)=='src/main/course_entries.cpp':
+        a='u32 StopSeqAndRequestEntryFadeOut(void) {'
+        s='extern "C" unsigned nx_custom,nx_warp;\n'+s.replace(a,a+'\n    if(nx_custom)nx_warp=1;')
+    if str(p)=='src/ov000/reactive_object.cpp':
+        a='    createdObject = CreateWithStartValuesAs<BumpingBlock>(PROCESS_KIND_CONTENT_BLOCK,'
+        assert s.count(a)==1
+        s='extern "C" int nx_block(int,int,int);\n'+s.replace(a,'    tileCode=nx_block(posX,posY,tileCode);\n'+a)
+    if p.name=='slot_player.cpp':
+        a='void SlotPlayer::RemoveLifeAndStartAction() {'
+        s='extern "C" unsigned nx_lost,nx_custom;\n'+s.replace(a,a+'\n    if(nx_custom)nx_lost=1;')
+    if p.name=='rect_records.cpp' and 'u32 TryLoadIndexedFile(' in s:
+        a='u32 TryLoadIndexedFile(u32 index, void *destination) {'
+        s='extern "C" unsigned nx_custom,nx_terrain[];\n'+s.replace(a,a+'''
+    if(nx_custom){
+        for(int i=0;i<4096;i++)((unsigned*)destination)[i]=nx_terrain[i];
+        return 1;
+    }''')
     if p.name=='slot_players.cpp':
         s=s.replace('!nx_party && GetSlotCount() == 1','!nx_demo && !nx_party && GetSlotCount() == 1')
         a='void CreateSlotObject(u32 slotIndex, u32 character, u32 paramUpperBits, Vector *position, Rotation *rotation) {'
@@ -299,13 +321,14 @@ static bool nx_sprite_visible(int x,int width,unsigned options){
             assert s.count(token)==(1 if p.name=='tile_map_view_ov000.cpp' else 2)
             s=s.replace(token,'nx_newer?0:'+token)
     if p.name=='tile_map_view_ov000.cpp':
-        s='extern "C" unsigned nx_match,nx_margin; extern "C" int nx_pan[2];\n'+s
+        s='extern "C" unsigned nx_match,nx_margin,nx_border[2]; extern "C" int nx_pan[2];\n'+s
         # Clamp the displayed span in world coordinates after zoom and
         # shake. Never feed this correction into the next gameplay tick.
         anchor='    gInverseZoomSquared[slotIndex] = FX_Div(viewLeft, gZoom[slotIndex]);'
         assert s.count(anchor)==1
         s=s.replace(anchor,anchor+'''
     nx_pan[slotIndex]=0;
+    nx_border[slotIndex]=0;
     if(nx_margin && nx_match!=1 && !gMirrorTransitionState &&
        !(gCourseTables[0].mRecord->mBits & COURSE_TABLE_FLAG_WRAP)){
         s32 width=gViewWidth[slotIndex],pad=(width>>8)*nx_margin;
@@ -317,6 +340,12 @@ static bool nx_sprite_visible(int x,int width,unsigned options){
         if(width>0 && hi>lo){
             s32 left=gViewLeft[slotIndex];
             s32 first=lo+pad,last=hi-width-pad;
+            // The camera is centered when the room cannot fill the display.
+            // Report only the unused columns outside the DS playfield.
+            if(first>last && width>=256){
+                s32 inset=(first-last)/(2*(width>>8));
+                nx_border[slotIndex]=inset>43?43:inset;
+            }
             s32 target=first>last ? first+(last-first)/2 :
                        left<first ? first : left>last ? last : left;
             s32 delta=target-left;
@@ -642,7 +671,16 @@ extern "C" int nx_title_can_enter();
         s=s.replace(a,a+'\n    nx_opening=nx_file_music=0; if(!nx_demo)nx_ui(0,0);')
         a='s32 TitleMenu::AdvanceOnExecute() {'
         assert a in s
-        s=s.replace(a,a+'\n'+Path(__file__).with_name('newer_menu.inc').read_text())
+        s='extern "C" unsigned nx_edit(unsigned);\n'+s.replace(a,a+'''
+    if(!nx_newer && !mCreationParam){
+        unsigned choice=nx_edit(!mStateUpdateStopped && !mState && mStep==2);
+        if(choice){
+            mStateUpdateStopped=1;
+            SetupCourseAndRequestObject(13,0,0,0,0,0,1,0,1,choice-1,0,1,1,255,1,0,-1);
+            return 1;
+        }
+    }
+'''+Path(__file__).with_name('newer_menu.inc').read_text())
         s=s.replace('s32 TitleMenu::DrawObject() {','s32 TitleMenu::DrawObject() {\n    if(nx_newer && (mCreationParam || mState<2 || !mStep))return 1;')
         s=s.replace('mFirstCharacterIndex = gCharacterIndex;', 'mFirstCharacterIndex = nx_newer?0:gCharacterIndex;')
     if p.name=='sound_requests.cpp':
@@ -671,6 +709,9 @@ extern "C" void nx_newer_physics(bool luigi){
         i=s.index('ProcessKindRecord g')
         s=s[:i]+Path(__file__).with_name('newer_flag.inc').read_text()+'\n'+s[i:]
     if p.name=='checkpoint_flag.cpp':
+        s='extern "C" unsigned nx_custom;\nextern "C" void nx_checkpoint(unsigned);\n'+s.replace(
+            '            SetRememberedCourseAndLowBits();',
+            '            if(nx_custom)nx_checkpoint(mCreationParam);else SetRememberedCourseAndLowBits();')
         i=s.index('Process *CreateCheckpointFlag(void)')
         s=s[:i]+Path(__file__).with_name('newer_midpoint.inc').read_text()+'\n'+s[i:]
         a='Process *CreateCheckpointFlagOffsetY(void) {'
@@ -1093,6 +1134,7 @@ extern u8 *gBg2CharSourceBlock;
             return TRUE;
         }
     }else if(nx_demo>=2)return TRUE;''')
+        s='extern "C" void nx_leave_custom();\n'+s.replace('s32 CourseScene::Release() {','s32 CourseScene::Release() {\n    nx_leave_custom();')
         for fn,value in [('TryInitOnCreate',1),('Release',0)]:
             sig='s32 CourseScene::'+fn+'() {'
             s=s.replace(sig,sig+'\n    nx_course='+str(value)+';')

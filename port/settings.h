@@ -1,7 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
-enum { SCALE, LAYOUT, GAP, SWAP, FILTER, FPS, CORNER, SKIP, MASTER, MUSIC, EFFECTS, WIDE, HUD, ITEM, STARS, LIVES, MOD, OPTION_COUNT };
+enum { SCALE, LAYOUT, GAP, SWAP, FILTER, FPS, CORNER, SKIP, MASTER, MUSIC, EFFECTS, WIDE, HUD, ITEM, STARS, LIVES, ROOM_EDGES, MOD, OPTION_COUNT };
 extern bool newer_active;
 extern const char *mod_status;
 enum { PANEL_W=1280, PANEL_H=720 };
