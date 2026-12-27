@@ -1,7 +1,8 @@
 // Patch-only ENPG sheets. Coordinates and file groups follow the Newer
 // Team's FileSel, NewTS and CRSIN layouts. Pixels remain RGB555 on upload.
 typedef uint16_t UiPixel;
-static UiPixel panels[2][192][256];
+// The third plane carries 5-bit title and story opacity for the main screen.
+static UiPixel panels[3][192][256];
 static u8 sheet[0x10400];
 static u32 panel_mode,panel_key;
 static const u8 *coin_flags;
@@ -39,7 +40,36 @@ static void tile(int screen,int x,int y,int sx,int sy,int w,int h,int transparen
     }
 }
 static UiPixel course_main[2][192][256],course_edge[2][192][64],banner[64][256];
-static int course_time;
+static int course_time,drop_time,blink,choosing,held,arrow,character;
+unsigned nx_intro_active;
+extern void nx_intro_sound(unsigned);
+extern void nx_intro_character(unsigned);
+// The course archive is separate from the main SDAT. The bank's first
+// wave link is a native pointer, so bind it in a writable copy.
+void *nx_intro_effect(int bank){
+    static u32 copy[36];
+    if(!bank)return (void*)newer_file(2847);
+    memcpy(copy,newer_file(2846),sizeof copy);
+    copy[6]=(u32)newer_file(2845);
+    return copy;
+}
+static void course_prompt(void){
+    int lives=(panel_key>>8)&127;
+    int x=46+(lives%10<2?12:14)+(lives<10?0:lives<20?12:14);
+    tile(0,10,96,character?40:0,216,36,32,0);
+    tile(0,8,128,8,160,64,9,0);
+    if(choosing){
+        tile(0,14,129,134,233,10,8,0);
+        tile(0,24,128,144,232,44,9,0);
+        tile(0,0,100,arrow==32?112:88,220,10,20,0);
+        tile(0,x,100,arrow==16?104:80,220,8,20,1);
+    }else{
+        tile(0,x,100,x,164,8,20,0);
+        tile(0,0,100,0,164,10,20,0);
+        tile(0,20,129,blink<30?136:128,217,8,8,0);
+        tile(0,30,128,146,216,34,9,0);
+    }
+}
 static void opening_art(void){
     u8 tiles[10240];
     UiPixel pal[256];
@@ -69,21 +99,13 @@ static void capture_edges(int side){
 }
 void nx_ui(unsigned mode,unsigned key){
     if(!nx_newer || (mode==panel_mode && key==panel_key))return;
+    nx_intro_active=0;
     panel_mode=0;
     panel_key=key;
     if(!mode)return;
     memset(panels,0,sizeof panels);
     if(mode==7){
         opening_art();
-    }else if(mode==1){
-        // Newer's A3I5 world logo over the running title scene.
-        int size=unpack_sheet(3080+(key&7));
-        if(size<65764)return;
-        const UiPixel *pal=(const UiPixel*)(sheet+size-64);
-        for(unsigned i=0;i<256*108;i++){
-            int texel=sheet[164+i];
-            if(texel>=96)panels[0][8+i/256][i%256]=0x8000|pal[texel&31];
-        }
     }else if(mode==2){
         unsigned slot=key&3;
         if(slot>2 || unpack_sheet(3068)!=66048)return;
@@ -153,7 +175,9 @@ void nx_ui(unsigned mode,unsigned key){
         if(!level)level=world=2128;
         if(unpack_sheet(level)!=66048)return;
         tile(0,0,0,0,0,256,192,0);
-        tile(0,10,96,(key&32768)?40:0,216,36,32,0);
+        character=(key>>15)&1;
+        blink=choosing=held=arrow=drop_time=0;
+        course_prompt();
         if(lives>9)tile(0,46,100,16*(lives/10),196,16,20,1);
         tile(0,lives>9?(lives<20?58:60):46,100,16*(lives%10),196,16,20,1);
         memcpy(course_main[0],panels[0],sizeof course_main[0]);
@@ -167,6 +191,9 @@ void nx_ui(unsigned mode,unsigned key){
         memcpy(course_main[1],panels[1],sizeof course_main[1]);
         if(unpack_sheet(world+1)!=66048)return;
         capture_edges(1);
+        // Keep the correct level's prompt and both heads for live swaps.
+        if(unpack_sheet(level)!=66048)return;
+        nx_intro_active=1;
         course_time=0;
         for(int i=0;i<2;i++)for(int y=0;y<192;y++)for(int x=0;x<256;x++)panels[i][y][x]=0x8000;
     }
@@ -181,11 +208,13 @@ void nx_world_ui(int index,const u8 *flags){
 int nx_course_anim(void){
     if(panel_mode!=3)return 1;
     int t=course_time;
-    int fast=(nx_keys&1)!=0;
-    if(t>=295)return 1;
+    int fast=(nx_keys&256)!=0;
+    if(t>=295){nx_intro_active=0;return 1;}
+    if(!(nx_keys&0x37) && !nx_touch)held=0;
     int waiting=t>=55 && t<255;
-    int next=t+(fast?(waiting?5:2):1);
+    int next=t+(fast && t>=15?(waiting?5:2):1);
     course_time=t<55 && next>55?55:waiting && next>255?255:next;
+    if(t==14)nx_intro_sound(282); // Slide in
     if(t<15)return 0;
     if(!waiting){
         int i=t<55?t-15:295-t;
@@ -204,19 +233,84 @@ int nx_course_anim(void){
                 panels[side][y][x]=c;
             }
         }
-    }else if(t<=85){
+    }else{
         static const u8 drop[]={0,7,14,22,29,36,42,48,53,58,62,65,68,70,71,72,71,71,70,70,70,69,69,68,67,66,66,65,65,65,64};
-        int h=drop[t-55];
         memcpy(panels,course_main,sizeof course_main);
-        for(int y=0;y<h;y++)if(y>=h-64)memcpy(panels[0][y],banner[y+64-h],512);
-        if(t==85)memcpy(course_main[0],banner,sizeof banner);
+        if(drop_time<=30){
+            int h=drop[drop_time++];
+            nx_intro_sound(283); // Banner, unless already playing
+            for(int y=0;y<h;y++)if(y>=h-64)memcpy(panels[0][y],banner[y+64-h],512);
+            if(drop_time==31)memcpy(course_main[0],banner,sizeof banner);
+        }
+        if(choosing){
+            course_time=t;
+            if(!held){
+                arrow=0;
+                if(nx_keys&48){
+                    arrow=(nx_keys&32)?32:16;
+                    held=1;
+                    nx_intro_sound(229);
+                    character^=1;
+                    nx_intro_character(character);
+                }
+                if(nx_keys&1){
+                    nx_intro_sound(233);
+                    nx_intro_sound(character?291:290);
+                    choosing=arrow=0;
+                    held=1;
+                    blink=30;
+                    course_time=55;
+                }
+            }
+        }else if(!held && (nx_keys&4)){
+            choosing=held=1;
+            course_time=t;
+            nx_intro_sound(289);
+        }else{
+            blink=(blink+1)%60;
+            if(blink==30)nx_intro_sound(279);
+            if(course_time==255){
+                nx_intro_sound(284);
+                nx_intro_sound(282);
+            }
+        }
+        course_prompt();
+        memcpy(course_main[0][96],panels[0][96],41*512);
     }
     return 0;
 }
-static UiPixel title_logo[108][256];
-unsigned nx_runners;
+static UiPixel title_logo[160][256];
+static UiPixel logo_alpha[160][256];
+static void decode_title_logo(unsigned world){
+    int size=unpack_sheet(3080+world);
+    memset(title_logo,0,sizeof title_logo);
+    if(size<65764)return;
+    // The eighth NSBTX uses 256 indexed colors with transparent index
+    // zero. The other seven store 3-bit alpha and a 5-bit index.
+    unsigned format=(sheet[103]>>2)&7;
+    if(format!=1 && !(format==4 && size>=66212))return;
+    const UiPixel *pal=(const UiPixel*)(sheet+164+65536);
+    for(unsigned y=0;y<160;y++)for(unsigned x=0;x<256;x++){
+        unsigned texel=sheet[164+y*256+x];
+        unsigned a=format==4?(texel?7:0):texel>>5;
+        logo_alpha[y][x]=(a<<2)|(a>>1);
+        if(a)title_logo[y][x]=0x8000|pal[format==4?texel:texel&31];
+    }
+}
+// 1 loads and plays the title course, 2 returns to the file menu.
+unsigned nx_demo,nx_title_input,nx_title_world,nx_title_time,nx_title_confirm;
 static unsigned title_tick;
 unsigned nx_opening,nx_file_music;
+
+// Bind the patched confirmation SSAR, SBNK and SWAR without modifying ROM.
+void *nx_title_effect(int bank){
+    static u32 copy[19];
+    if(!bank)return (void*)newer_file(2792);
+    memcpy(copy,newer_file(2793),74);
+    copy[6]=(u32)newer_file(2794);
+    nx_log("Newer title effect",2792);
+    return copy;
+}
 
 // The patch stores independent sequence, wave and instrument files for
 // these scenes. Bind an in-memory copy of the bank to its immutable SWAR.
@@ -235,13 +329,15 @@ void nx_scene_audio(int seq,void **sequence,void **bank){
     nx_log("Newer scene music",id);
 }
 void nx_story_frame(unsigned t){
-    if(t<260 || (t>291 && t<760))return;
+    if(t<260 || (t>290 && t<760) || t>790)return;
     int a=t>=760?790-(int)t:(int)t-259;
     const u8 *tex=newer_file(2695)+164;
     const UiPixel *pal=(const UiPixel*)(tex+32768);
     for(int y=0;y<128;y++)for(int x=0;x<256;x++){
         unsigned v=tex[y*256+x];
-        panels[0][y+32][x]=(int)(v>>5)*a>7*((x*13+y*7)&31)?0x8000|pal[v&7]:0;
+        unsigned opacity=((v>>5)*a+3)/7;
+        panels[0][y+24][x]=opacity?0x8000|pal[v&31]:0;
+        panels[2][y+24][x]=opacity;
     }
 }
 static UiPixel file_old[192][256],file_target[192][256];
@@ -266,7 +362,7 @@ void nx_file_frame(unsigned key){
     }
     if(!--file_slide)memcpy(panels[0],file_target,sizeof file_target);
 }
-int nx_title_can_enter(void){return title_tick>140;}
+int nx_title_can_enter(void){return title_tick>=105;}
 static int logo_height(int t){
     if(t<17)return 152-9*t;
     t-=17;
@@ -294,31 +390,47 @@ void nx_title_frame(unsigned world){
         return;
     }
     if(tick==105 || panel_mode!=6){
-        nx_ui(1,world);
-        memcpy(title_logo,panels[0]+8,sizeof title_logo);
+        decode_title_logo(world);
         unpack_sheet(3089);
         tile(1,0,0,0,0,256,192,0);
         unpack_sheet(3090+world);
     }
     int t=tick-105;
-    int y=-logo_height(t);
+    int departure=t>3800?t-3800:0;
+    int y=t<68?-160:-logo_height(t-68)-3*departure;
     memset(panels[0],0,sizeof panels[0]);
-    if(y>-108)memcpy(panels[0]+(y>0?y:0),title_logo+(y<0?-y:0),(108+(y<0?y:0))*512);
-    int x=((t>25?(t-25)*2:0)+240)&255;
+    if(y>-160){
+        memcpy(panels[0],title_logo-y,(160+y)*512);
+        memcpy(panels[2],logo_alpha-y,(160+y)*512);
+    }
+    int x=((t>93?(t-93)*2:0)+240)&255;
     tile(1,0,0,x,216,256-x,40,0);
     tile(1,256-x,0,0,216,x,40,0);
-    if(t>=35){
-        int f=(t-35)/2;
+    if(t>=190){
+        int f=(t-190)/2;
         if(f>=6){f=(f-1)%24;f=f<12?6+f:29-f;}
-        tile(1,64,93,f<9?0:128,(f%9)*24,128,24,0);
+        if(nx_title_confirm || departure)f=5-(int)(nx_title_confirm?nx_title_confirm:departure)/2;
+        if(f>=0)tile(1,64,93,f<9?0:128,(f%9)*24,128,24,0);
     }
-    if(t>=55){
+    if(t>=159 && departure<31){
         const u8 *tex=newer_file(3088);
         const UiPixel *pal=(const UiPixel*)(tex+164+2048);
         for(int i=0;i<4096;i++){
             int c=(tex[164+i/2]>>((i&1)*4))&15;
-            if(c && (int)t-55>((i*13)&31))panels[0][176+i/256][i%256]=0x8000|pal[c];
+            if(c){
+                panels[0][176+i/256][i%256]=0x8000|pal[c];
+                panels[2][176+i/256][i%256]=t>=189?31-departure:t-158;
+            }
         }
     }
     panel_mode=6;
+}
+void nx_title_reset(void){
+    title_tick=105;
+    nx_title_time=nx_title_input=nx_title_confirm=0;
+}
+void nx_title_transition(void){
+    for(unsigned s=0;s<2;s++)for(unsigned y=0;y<192;y++)
+        for(unsigned x=0;x<256;x++)panels[s][y][x]=0x8000;
+    panel_mode=5;
 }

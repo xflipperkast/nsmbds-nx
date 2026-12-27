@@ -38,6 +38,7 @@ int nx_save(u32 src,u32 dst,u32 len,u32 type){
 }
 u32 nx_course,nx_wide,nx_second,nx_match;
 u32 nx_margin;
+int nx_pan[2];
 u32 nx_party,nx_skin,nx_pads[4],nx_lives[4];
 u32 nx_dead,nx_held,nx_boss,nx_leader;
 extern int gLivesRemaining[];
@@ -99,7 +100,10 @@ int16_t nx_sprite_x[128];
 u32 nx_castle_bg[2];
 #include "newer_ui.inc"
 #include "newer_tables.inc"
-static u32 scroll[10];
+extern signed char gSlotPowers[];
+// 1 during map events, 2 when selectable, 3..10 while browsing.
+u32 nx_map,nx_map_pressed;
+static u32 scroll[12];
 void nx_lines(const void *bg1,const void *bg3){
     scroll[0]=(u32)bg1;
     scroll[1]=(u32)bg3;
@@ -119,11 +123,26 @@ void nx_frame(void){
     scroll[7]=(gLivesRemaining[0]&127)|(nx_boss<<7);
     scroll[8]=nx_newer|(panel_mode<<1);
     scroll[9]=(u32)panels;
+    scroll[10]=nx_course && gSlotPowers[0]==3;
     for(unsigned i=0;i<4;i++)scroll[7]|=nx_roster[i]<<(8+2*i)|((nx_dying[i]!=0)<<(16+i));
-    nx_keys=host(1,(u32)&nx_touch,nx_course,(u32)scroll);
+    scroll[11]=nx_course || nx_demo || panel_mode?0:nx_map;
+    nx_keys=host(1,(u32)&nx_touch,nx_demo?0:nx_course,(u32)scroll);
+    if(nx_demo==1){
+        // Keep real controls out of the demonstration course.
+        nx_title_input=(nx_keys&9) | (nx_touch?1:0);
+        nx_touch=0;
+        nx_keys=0;
+    }
     if(nx_party && nx_course)host(15,(u32)nx_pads,nx_party,0);
     nx_wide=(nx_keys>>16)&1;
-    nx_margin=nx_wide?(nx_match==1?SPLIT_MARGIN:43):0;
+    static u32 last_map_keys;
+    nx_map_pressed=nx_keys & ~last_map_keys & 4095;
+    last_map_keys=nx_keys & 4095;
+    if(nx_map>=3){
+        nx_keys&=~4095u;
+        nx_touch=0;
+    }
+    nx_margin=nx_course && nx_wide?(nx_match==1?SPLIT_MARGIN:43):0;
     nx_second=nx_keys>>20;
     if(nx_course && nx_match==1)gCurrentSlot=(nx_keys>>17)&1;
     nx_keys&=4095;

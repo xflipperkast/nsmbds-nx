@@ -53,7 +53,44 @@ def adventure(p,s):
             a='s32 '+boss+'::TryInitOnCreate() {'
             if a in s:
                 return 'extern "C" unsigned nx_boss;\n'+s.replace(a,a+'\n    nx_boss=1;')
+    if p.name=='course_entries.cpp':
+        a='u32 ResolveEntryAtPositionForSlot(s32 positionX, s32 positionY, s32 slot) {'
+        return 'extern "C" int nx_entry_locked();\n'+s.replace(a,a+'\n    if(nx_entry_locked())return 0;')
+    if p.name=='goal_flag.cpp':
+        a='    mCollider.SetupCollider(this, &gGoalFlagColliderParams, 0);'
+        s=s.replace(a,a+'''
+    if(nx_party)mCollider.mParams.mContactCallback=nx_pole_contact;''')
+        a='BOOL GoalFlag::TryStartGrabAndAward() {'
+        s=s.replace(a,'''extern "C" unsigned nx_party;
+extern "C" void *nx_players[4];
+extern "C" void nx_party_finish(unsigned);
+static Collider *nx_touched_pole;
+static unsigned nx_grabber;
+static void nx_pole_contact(Collider *pole,Collider *actor){
+    for(unsigned i=0;i<nx_party;i++)
+        if(actor->mOwner==nx_players[i]){
+            if(((SlotPlayer*)actor->mOwner)->mActionsBlocked)return;
+            nx_touched_pole=pole;
+            nx_grabber=i;
+        }
+}
+'''+a)
+        a='        mGrabSlot = mCollider.mContactSlot;'
+        s=s.replace(a,'''        unsigned winner=(unsigned)mCollider.mContactSlot;
+        if(nx_party){
+            if(nx_touched_pole!=&mCollider || nx_grabber>=nx_party || !nx_players[nx_grabber])return FALSE;
+            winner=nx_grabber;
+        }
+        mGrabSlot = nx_party?0:winner;''')
+        s=s.replace('SlotPlayer *player = GetObjectBySlot(mGrabSlot);',
+                    'SlotPlayer *player = nx_party?(SlotPlayer*)nx_players[winner]:GetObjectBySlot(mGrabSlot);',1)
+        a='            gCourseEndFlags |= 1 << mGrabSlot;'
+        return s.replace(a,a+'\n            if(nx_party)nx_party_finish(winner);')
     if p.name=='course_scene.cpp':
+        a='        gCourseFrames += 1;'
+        s='extern "C" void nx_entry_tick();\nextern "C" void nx_finish_tick();\n'+s.replace(a,a+'\n        nx_entry_tick();',1)
+        a='    if (gCourseEndFlags & 0x10) {'
+        s=s.replace(a,'    nx_finish_tick();\n'+a)
         a='s32 CourseScene::Release() {'
         return 'extern "C" void nx_party_end(unsigned);\n'+s.replace(a,a+'\n    nx_party_end(gCourseEndFlags);')
     if p.name=='reactive_object.cpp':
@@ -200,10 +237,54 @@ struct NxSkinScope {
 '''+s
         for a in ('BOOL SlotPlayer::TryCreateModelsOrLocateTexture() {','void SlotPlayer::DrawModel(BOOL drawFlag) {'):
             s=s.replace(a,a+'\n    NxSkinScope skin(mCreationParam);')
-        a='void SlotPlayer::ResolveSlotObjectContact(Collider *self, Collider *otherCollider) {'
-        s=s.replace(a,a+'\n    if(nx_party)return;')
-        i=s.index('BOOL SlotPlayer::TryStartDamageReaction(')
+        # Both colliders get a callback. Resolve the pair once in roster order
+        # because all Adventure players share campaign slot zero.
+        a='    s32 firstHalfOverlapColumn = self->mHalfOverlapColumns[0];'
+        assert s.count(a)==1
+        s=s.replace(a,'''    if(nx_party){
+        unsigned i=(firstObject->mCreationParam>>8)&3,j=(secondObject->mCreationParam>>8)&3;
+        if(i>=j || firstObject!=nx_players[i] || secondObject!=nx_players[j] ||
+           (nx_dead&((1u<<i)|(1u<<j))))return;
+    }
+'''+a)
+        i=s.index('BOOL SlotPlayer::AdvanceEnterPipeDown(')
         s=s[:i]+Path(__file__).with_name('party.inc').read_text()+'\n'+s[i:]
+        for action in ('AdvanceEnterPipeDown','AdvanceEnterPipeUp','AdvanceEnterPipeLeft','AdvanceEnterPipeRight','StartEnterDoor'):
+            i=s.index('SlotPlayer::'+action+'(')
+            j=s.index('RequestPauseOtherSlotObjects();',i)
+            assert j<s.index('\n}',i)
+            s=s[:j]+'if(nx_party)party_enter(this);else '+s[j:]
+        a='void SlotPlayer::StartEntranceOrEndLevel(s32 unusedValue) {'
+        s=s.replace(a,a+'''
+    if(nx_party && passage.owner){
+        if(this!=passage.owner)return;
+        if(passage.ticks){
+            passage.ready=true;
+            mCollider.RemoveFromColliderList();
+            mIsVisible=0;
+            return;
+        }
+        passage.ready=false;
+        RequestPauseOtherSlotObjects();
+    }''')
+        a='void SlotPlayer::StartActionByEntranceType(u8 entranceType) {'
+        s=s.replace(a,a+'''
+    if(nx_party && passage.owner==this){
+        passage={};
+        for(unsigned i=0;i<nx_party;i++){
+            SlotPlayer *p=party_player(i);
+            if(!p || p==this || (nx_dead&(1u<<i)))continue;
+            p->mPos=mPos;
+            p->mContainingRectId=mContainingRectId;
+            p->mVelocity.x=p->mVelocity.y=p->mMoveSpeed=0;
+            p->mPaused=0;
+            p->mIsVisible=1;
+            p->mActionFlags&=~PLAYER_FLAG_HIDDEN;
+            p->StartAnimationByEntranceType(entranceType);
+            p->SetupByEntranceType(entranceType);
+            p->StartActionByEntranceType(entranceType);
+        }
+    }''')
         a='    SetActionFunc(HandlerForGroup1(HANDLER_ADVANCE_DEATH_AT_FIXED_DEPTH), 0);'
         s=s.replace(a,'    if(nx_party && party_recover(this,true))return;\n'+a)
         i=s.index('    if ((mStatusFlags & PLAYER_FLAG_ROUND_WON) == 0)',s.index('BOOL SlotPlayer::TryStartDamageReaction('))
@@ -213,6 +294,7 @@ struct NxSkinScope {
         a='SlotPlayer::~SlotPlayer() {'
         s=s.replace(a,a+'''
     unsigned index=(mCreationParam>>8)&3;
+    if(passage.owner==this)passage={};
     if(nx_players[index]==this)nx_players[index]=NULL;''')
         a='BOOL SlotPlayer::AdvanceOnExecute() {'
         s=s.replace(a,a+'''
@@ -221,6 +303,7 @@ struct NxSkinScope {
     if(nx_party)nx_party_y[(mCreationParam>>8)&3]=mPos.y;
 #endif
     unsigned guest=(mCreationParam>>8)&3;
+    if(nx_party && passage.owner==this && passage.ready)return TRUE;
     if(nx_party && (nx_dead&(1u<<guest))){
         mCollider.RemoveFromColliderList();
         if(nx_dying[guest]){

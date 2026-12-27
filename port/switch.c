@@ -11,6 +11,7 @@
 #include "port.h"
 #include "sound.h"
 #include "batch.h"
+#include "gpu2d.h"
 #include "settings.h"
 #include "versus.h"
 #include "newer.h"
@@ -323,6 +324,7 @@ static u32 input(u32 *touch){
                 mod_status=switch_mod();
                 if(mod_status)continue;
                 end_match();
+                map_active=0;
                 menu=course_active=wide_course=split_course=false;
                 blocked=held_buttons(&pad);
                 startup=0;
@@ -436,6 +438,7 @@ static u32 service(u32 event,u32 a,u32 b,u32 c){
         if(!appletMainLoop())longjmp(quit,1);
         course_active=b!=0;
         video_lines(b,(const uint32_t*)(uintptr_t)c);
+        map_active=video_snapshot()->map;
         frames++;
         if(frames==1||frames==2||frames==10||frames==60||frames==180||!(frames%600))
             trace("frame",IO32(0));
@@ -451,7 +454,7 @@ static u32 service(u32 event,u32 a,u32 b,u32 c){
         }
         audio_frame();
         split_course=versus_mode==1 && course_active && !(IO32(0x64)>>31);
-        wide_course=(fullscreen_course() || split_course) && !(IO32(0x64)>>31);
+        wide_course=(fullscreen_course() || fullscreen_map() || split_course) && !(IO32(0x64)>>31);
         present_game();
         if(frames==1)trace("presented first frame",gpu_frame);
         if(versus_mode==1 && course_active)split_eye^=1;
@@ -576,7 +579,7 @@ int main(int argc,char **argv){
     if(error[0]){
         trace(error,0);
         consoleInit(NULL);
-        printf("\n  NSMBDS_NX   /   0.1.19\n\n  %s\n\n  Press + to exit.\n",error);
+        printf("\n  NSMBDS_NX   /   0.1.34\n\n  %s\n\n  Press + to exit.\n",error);
         while(appletMainLoop()){padUpdate(&pad);if(padGetButtonsDown(&pad)&HidNpadButton_Plus)break;consoleUpdate(NULL);}
         consoleExit(NULL);
     }

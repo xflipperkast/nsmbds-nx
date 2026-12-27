@@ -4,6 +4,9 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/mman.h>
+#include <sys/wait.h>
+#include <signal.h>
+#include <fcntl.h>
 #include "port.h"
 #include "gx.h"
 #include "sound.h"
@@ -23,6 +26,108 @@ static unsigned startup,arena;
 static unsigned sprite_edges;
 static unsigned adventure;
 static int newer_test;
+static int newer_replay;
+int nx_tower_test,nx_boss_hit;
+static unsigned tower_arrival,tower_entry,boss_entry,save_prompt;
+int nx_test_room=-1,nx_test_entry=255,nx_test_x=-1,nx_test_y=-1;
+int nx_world2_test;
+static int room_case;
+static int cave_test,secret_test;
+static int scan_rooms,choose_luigi,check_vine,hammer_test,pipe_test,align_test,liquid_test;
+static unsigned intro_audio;
+// Snapshot the map once, then let each room load its own graphics, sound
+// and actors in a separate process. No render worker may span the fork.
+static void run_rooms(void){
+    int count=0;
+    while(scanf("%d%d%d%d%d",&room_case,&nx_test_room,&nx_test_entry,&nx_test_x,&nx_test_y)==5){
+        if(room_case<0 || nx_test_room<0 || nx_test_room>=185 || nx_test_entry<0 || nx_test_entry>255)_Exit(92);
+        pid_t child=fork();
+        if(child<0)_Exit(93);
+        if(!child){
+            char name[48];
+            sprintf(name,"room-%03d.log",room_case);
+            int fd=open(name,O_CREAT|O_TRUNC|O_WRONLY,0600);
+            if(fd<0 || dup2(fd,STDERR_FILENO)<0)_Exit(94);
+            close(fd);
+            alarm(10);
+            return;
+        }
+        int status=0;
+        if(waitpid(child,&status,0)!=child)_Exit(95);
+        dprintf(STDOUT_FILENO,"%d %d\n",room_case,WIFEXITED(status)?WEXITSTATUS(status):128+WTERMSIG(status));
+        ++count;
+    }
+    _Exit(count?0:96);
+}
+static int replay_start;
+int nx_test_world=-1;
+
+static void check_empty_bg0(void){
+    static FrameSnapshot f;
+    static unsigned char data[LAYER_BYTES];
+    LayerBounds bounds;
+    batch.width=256;
+    for(unsigned mode=0;mode<4;mode++){
+        gpu_frame=mode&1;
+        f.io[0]=(mode&2)?8:0;
+        f.io[1]=f.io[0x1001]=31;
+        upload_layers(&f,data,&bounds);
+        if(data[1]!=(mode==2?30:31) || data[0x1001]!=31 || f.io[1]!=31)_Exit(89);
+    }
+    gpu_frame=false;
+}
+
+// The patched DS and the native game boot at different times. Start on
+// the same 1-1 timer tick, after the camera settles. Sample before input.
+static unsigned replay_newer(int course){
+    extern int gCurrentFlatItemIndex,gTimeRemaining,gSlotViewCenterPos[],gViewLeft[],gViewTop[];
+    extern unsigned gCoinCounts[],gScores[];
+    extern int gLivesRemaining[];
+    extern unsigned short gSlotDownBits[];
+    if(!replay_start){
+        if(!course || gCurrentFlatItemIndex!=0 || gTimeRemaining!=400*4096-108*92){
+            if(frames>4000){fprintf(stderr,"Missed Newer 1-1 replay start\n");_Exit(87);}
+            return 0;
+        }
+        replay_start=frames;
+    }
+    unsigned keys;
+    int result=scanf("%u",&keys);
+    if(check_vine){
+        unsigned tick=frames-replay_start;
+        static unsigned char colors[32];
+        if(tick==0 || tick==2850 || tick==3000){
+            extern unsigned short gMatTexPlttBaseTable[];
+            const FrameSnapshot *frame=video_snapshot();
+            VramMap map;
+            vram_map_build(&map,frame->vramcnt);
+            unsigned offset=gMatTexPlttBaseTable[0]*16u;
+            const unsigned char *palette=vram_ptr(&map,frame->vram,VR_TEXPAL,offset);
+            if(!palette || (offset&16383)>16384-sizeof colors)_Exit(100);
+            if(!tick)memcpy(colors,palette,sizeof colors);
+            else if(gCurrentFlatItemIndex!=1 || memcmp(colors,palette,sizeof colors)){
+                fprintf(stderr,"Cloud room or player palette changed at tick %u\n",tick);
+                _Exit(101);
+            }
+        }
+        if(result==EOF && (tick!=3444 || !course || gCurrentFlatItemIndex!=0 || gLivesRemaining[0]!=5))_Exit(102);
+    }
+    if(result==EOF && feof(stdin)){
+        video_close();
+        _Exit(0);
+    }
+    if(result!=1 || keys>4095)_Exit(88);
+    fprintf(stderr,"replay %u %u %u %d %d %d %d %d %d %u %u %d\n",
+        frames-replay_start,keys,gSlotDownBits[0],gCurrentFlatItemIndex,gTimeRemaining,
+        gSlotViewCenterPos[1],gSlotViewCenterPos[2],gViewLeft[0],gViewTop[0],
+        gCoinCounts[0],gScores[0],gLivesRemaining[0]);
+    return keys;
+}
+static void check_sprite_data(const char *label,const unsigned char *data,unsigned length){
+    unsigned digest=2166136261u;
+    for(unsigned i=0;i<length;i++)digest=(digest^data[i])*16777619u;
+    fprintf(stderr,"Newer %s %08x\n",label,digest);
+}
 extern unsigned nx_party;
 extern void *nx_players[4];
 extern int nx_party_y[4];
@@ -53,6 +158,25 @@ static void check_castle_background(const FrameSnapshot *f){
     }
     if(!differences)_Exit(38);
 }
+// Water, poison and lava share polygon ID 4 at different opacities.
+static void check_liquid(unsigned alpha,int castle){
+    float embers=0;
+    float left=1,right=-1;
+    for(unsigned i=9;i<batch.count;i++){
+        GpuVertex *v=batch.vertices+i;
+        if(castle && i%3==0 && (v->attr&0x1fffff)==0x1e8080){
+            embers+=__builtin_fabsf((v[1].x-v->x)*(v[2].y-v->y)-
+                (v[2].x-v->x)*(v[1].y-v->y))/(8*v->w*v->w);
+        }
+        if((v->attr&0x3f1f0000)!=(0x04000000|(alpha<<16)) || v->w<=0)continue;
+        float x=v->x/v->w;
+        if(x<left)left=x;
+        if(x>right)right=x;
+    }
+    if(frames==limit)fprintf(stderr,"liquid edges %.4f %.4f, ember area %.6f\n",left,right,embers);
+    if(castle && (embers<=0 || embers>0.02f))_Exit(124);
+    if(!gpu_frame || batch.width!=342 || left>-1 || right<1)_Exit(104);
+}
 static void check_wide_sprites(void){
     // Check the actual GPU input, including priority order, signed X and
     // the foreground scissor. A packed DS X alone wraps at column 256.
@@ -61,7 +185,7 @@ static void check_wide_sprites(void){
     const FrameSnapshot *f=video_snapshot();
     int margin=(batch.width-256)/2;
     upload_layers(f,upload,&bounds);
-    if(!vs_test && !mini && frames==2820){
+    if(!vs_test && !mini && !nx_tower_test && !liquid_test && !cave_test && !secret_test && frames==2820){
         if(!upload[0x2614/4])_Exit(35);
         check_castle_background(f);
     }
@@ -129,7 +253,7 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
     if(event==7){sound_commands(a);commands++;}
     if(event==1){
         split_course=b && vs_test==1 && gpu_enabled;
-        wide_course=split_course || (b && gpu_enabled && getenv("NSMB_WIDE_TEST"));
+        wide_course=split_course || ((b || ((const uint32_t*)c)[11]) && gpu_enabled && getenv("NSMB_WIDE_TEST"));
         video_lines(b,(const uint32_t*)c);
         int16_t pcm[1600];
         sound_mix(pcm,800,48000);
@@ -142,7 +266,10 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
         if(max>peak)peak=max;
         if(max>0)audible++;
         if(max>128)signal_frames++;
-        if(++frames%60==0 || frames==1 || frames==limit){
+        if(choose_luigi && frames>=3000 && frames<3190 && max>128)intro_audio++;
+        ++frames;
+        if((liquid_test && frames>=2800) || frames%60==0 || frames==1 || frames==limit || (scan_rooms && room_case==205 && frames==3370) ||
+           (nx_tower_test && tower_entry && frames==tower_entry+15)){
             if(pause_test && frames==3720 && !audible)_Exit(10);
             fprintf(stderr,"audio %u lists, %u active frames, peak %u\n",commands,audible,peak);
             audible=peak=0;
@@ -155,11 +282,18 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
                 signal_frames=0;
             }
             unsigned *pixels=video_frame();
-            if(gpu_enabled && ((!mini && !vs_test && (frames==240 || frames==2340 || frames==3420)) ||
+            if(liquid_test && frames>=2800)check_liquid(liquid_test==66?24:31,liquid_test==17);
+            if(nx_tower_test && newer_test && tower_entry && !gpu_enabled && frames==tower_entry+15){
+                unsigned black=0;
+                for(int i=0;i<256*192;i++)black+=(pixels[i]&0xffffff)==0;
+                if(black<5000 || black>47000)_Exit(110);
+            }
+            // Tower runs are on the 2D level card at the usual map sample.
+            if(gpu_enabled && ((!mini && !vs_test && (frames==240 || (frames==2340 && !nx_tower_test) || frames==3420)) ||
                                (mini && startup && frames==1200)) && !gpu_frame)_Exit(10);
             if(gpu_frame){
                 if(wide_course && batch.top && batch.width!=(split_course?SPLIT_WIDTH:342))_Exit(13);
-                if(wide_course && batch.top)check_wide_sprites();
+                if(wide_course && batch.top && b)check_wide_sprites();
                 if(batch.count<9 || batch.count%3 || batch.opaque>batch.count ||
                    batch.used>MAX_TEXELS || batch.count>GX_MAX_POLYGONS*6+9)_Exit(11);
                 for(unsigned i=9;i<batch.count;i++){
@@ -169,7 +303,11 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
                 fprintf(stderr,"GPU batch %u triangles, %u texels\n",(batch.count-9)/3,batch.used-3*PIXELS);
             }
             char name[64];sprintf(name,"%sframe%u.rgba",mini?(startup?"mini-":"menu-"):"",frames);
-            if(!gpu_enabled && !vs_test){FILE*f=fopen(name,"wb");fwrite(pixels,4,256*384,f);fclose(f);}
+            if(scan_rooms)sprintf(name,"room-%03d-%u.rgba",room_case,frames);
+            if(!gpu_enabled && !vs_test && (!scan_rooms || frames==limit || (nx_test_x>=0 && frames>=3300))){
+                FILE*f=fopen(name,"wb");
+                if(!f || fwrite(pixels,4,256*384,f)!=256*384 || fclose(f))_Exit(97);
+            }
             const Gx3dFrame*g=gx3d_displayed();
             fprintf(stderr,"frame %u %08x %08x GX %x %u %08x %08x\n",frames,IO32(0),IO32(0x1000),g->disp3dcnt,g->polygon_count,g->polygons[0].teximage,IO32(0x240));
         }else gx3d_vblank();
@@ -251,12 +389,75 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
             }
             if(gx3d_displayed()->polygon_count<300*adventure)_Exit(44);
         }
-        if(adventure==4 && frames>=3430 && frames<3490){
+        if(adventure && frames>=3430 && frames<=4100 && limit>=4100){
             int failure=nx_party_probe(frames-300);
             if(failure)_Exit(failure);
         }
         if(frames>=limit){
-            if(!mini && gpu_enabled && getenv("NSMB_WIDE_TEST") && frames>=3600 && !(sprite_edges&2))_Exit(34);
+            if(nx_world2_test && nx_world2_test!=3)_Exit(116);
+            if(nx_tower_test && nx_tower_test!=4)_Exit(107);
+            if(nx_tower_test){
+                unsigned char save[8192];
+                if(pread(save_fd,save,sizeof save,0)!=sizeof save)_Exit(111);
+                int found=0;
+                for(int i=0;i<3;i++){
+                    const unsigned char *slot=save+0x10a+i*0x500;
+                    if(!memcmp(slot,"7000",4) && (slot[0x74]&0x90)==0x90 &&
+                       (slot[0x13d]&0xc0)==0xc0){
+                        for(int world=1;world<8;world++)
+                            for(int road=1;road<30;road++)
+                                if(slot[0x138+world*30+road])_Exit(117);
+                        found=1;
+                    }
+                }
+                if(!found)_Exit(112);
+                fprintf(stderr,"Tower normal clear and road saved, reached 1-4\n");
+            }
+            if(scan_rooms && room_case==214 && gpu_enabled){
+                float area=0;
+                for(unsigned i=9;i+2<batch.count;i+=3){
+                    const GpuVertex *v=batch.vertices+i;
+                    if((v->attr&0x1fffff)!=0x198080)continue;
+                    area+=__builtin_fabsf((v[1].x-v->x)*(v[2].y-v->y)-
+                                          (v[2].x-v->x)*(v[1].y-v->y))/(8*v->w*v->w);
+                }
+                fprintf(stderr,"leaf area %.3f screens\n",area);
+                if(area<=0 || area>=1)_Exit(108);
+            }
+            if(scan_rooms && room_case==215){
+                extern int gCurrentGroupId,gLoadedSoundGroup;
+                fprintf(stderr,"tower group %d loaded %d\n",gCurrentGroupId,gLoadedSoundGroup);
+                if(gCurrentGroupId!=57 || gLoadedSoundGroup!=57)_Exit(109);
+            }
+            if(hammer_test){
+                extern int gLivesRemaining[];
+                extern unsigned gScores[];
+                if(gLivesRemaining[0]!=6 || gScores[0]<200)_Exit(103);
+            }
+            if(scan_rooms || choose_luigi){
+                if(scan_rooms && wide_course && room_case>=216 && room_case<=221){
+                    extern int gCurrentViewLeft,gViewWidth[],gSlotRectLeftRightFixed[2][2];
+                    int pad=43*(gViewWidth[0]>>8);
+                    int left=gCurrentViewLeft-pad, right=left+gViewWidth[0]+2*pad;
+                    int lo=gSlotRectLeftRightFixed[0][0],hi=gSlotRectLeftRightFixed[0][1];
+                    fprintf(stderr,"wide span %d..%d, room %d..%d\n",left,right,lo,hi);
+                    if(room_case==218){
+                        if(left+right!=lo+hi || right-left<=hi-lo)_Exit(121);
+                    }else if(room_case==216 || room_case==221){
+                        if(left!=lo || right>hi)_Exit(122);
+                    }else if(right!=hi || left<lo)_Exit(123);
+                }
+                extern int gCurrentFlatItemIndex;
+                extern unsigned char gSlotCharacters[],gCharacterIndex;
+                fprintf(stderr,"entered %d character %d HUD %d\n",gCurrentFlatItemIndex,gSlotCharacters[0],gCharacterIndex);
+                extern int gSlotViewCenterPos[];
+                fprintf(stderr,"player %d %d\n",gSlotViewCenterPos[1]/4096,-gSlotViewCenterPos[2]/4096);
+                if(!b || gCurrentFlatItemIndex!=(scan_rooms?nx_test_room:0))_Exit(98);
+                if(choose_luigi && (gSlotCharacters[0]!=1 || gCharacterIndex!=1 || intro_audio<30))_Exit(99);
+            }
+            if(scan_rooms && (room_case==206 || room_case==222 || room_case==223))
+                check_liquid(room_case==206?15:room_case==222?24:31,0);
+            if(!mini && !adventure && !nx_tower_test && gpu_enabled && getenv("NSMB_WIDE_TEST") && frames>=3600 && !(sprite_edges&2))_Exit(34);
             if(mini && (!startup || !(IO32(0)&8) || !gx3d_displayed()->polygon_count))_Exit(8);
             video_close();
             _Exit(0);
@@ -284,7 +485,115 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
             if(frames==3260 && GetSlotStoredPower(0)!=0)_Exit(15);
             return 0;
         }
+        if(nx_world2_test==99)_Exit(118);
+        if(nx_world2_test==4){
+            if(!save_prompt)save_prompt=frames;
+            return frames==save_prompt+60?1:16;
+        }
+        if(nx_world2_test==3){
+            if(getenv("NSMB_MAP_TEST")){
+                static int tick;
+                const FrameSnapshot *map=video_snapshot();
+                if(map->map>=2 || tick){
+                    tick++;
+                    if(tick==35 && map->map!=4 && map->newer_mode!=9)_Exit(119);
+                    if(tick==55 && (map->map!=2 || !wide_course || batch.width!=342))_Exit(120);
+                    if(tick==56)fprintf(stderr,"World Select opened and closed\n");
+                    return (wide_course<<16)|(tick==10?4:tick==40?2:0);
+                }
+            }
+            return (wide_course<<16)|16;
+        }
+        if(nx_tower_test==99)_Exit(113);
+        if(nx_tower_test==3)return 16;
+        if(nx_tower_test==5){
+            if(!tower_arrival){
+                tower_arrival=frames;
+                nx_test_room=14;
+                nx_test_entry=0;
+                nx_test_x=newer_test?432:320;
+                nx_test_y=newer_test?184:200;
+                fprintf(stderr,"Tower arrival %u\n",frames);
+            }
+            extern int gCurrentFlatItemIndex;
+            if(b && !tower_entry){
+                tower_entry=frames;
+                nx_test_x=nx_test_y=-1;
+            }
+            if(b && gCurrentFlatItemIndex==15 && !boss_entry){
+                boss_entry=frames;
+                fprintf(stderr,"Boss entry %u\n",frames);
+            }
+            if(boss_entry && frames==boss_entry+240)nx_boss_hit=1;
+            return (wide_course<<16)|(tower_entry?(!boss_entry && frames%20<12?64:0):
+                                        (frames-tower_arrival)%60==1);
+        }
+        if(nx_tower_test==2){
+            if(!save_prompt)save_prompt=frames;
+            unsigned elapsed=frames-save_prompt;
+            if(elapsed==40 || elapsed==240)return 1;
+            return elapsed>=360 && elapsed<390?16:0;
+        }
+        if(nx_tower_test==4)return 0;
         if(newer_test){
+            if(hammer_test && frames==2820){
+                extern signed char gSlotPowers[];
+                gSlotPowers[0]=5;
+            }
+            if(hammer_test && frames>3300){
+                if(frames==3450){
+                    extern void nx_test_drop(void);
+                    nx_test_drop();
+                }
+                return (frames>=3420?16:0) | (frames>=3430 && frames<3475?2048:0) |
+                    (frames==3480?2048:0) | (frames==3540?2048|64:0);
+            }
+            if(scan_rooms && frames==2820)run_rooms();
+            if(scan_rooms && room_case==214 && frames==3370){
+                extern unsigned long long gFlags;
+                gFlags|=1;
+            }
+            if(choose_luigi && frames>=2960){
+                if(frames==3060)return 4;
+                if(frames>=3070 && frames<3085)return 16;
+                if(frames==3130)return 1;
+                return 0;
+            }
+            if(scan_rooms && frames>2900)return wide_course<<16;
+            if(newer_replay && frames>3300)return (wide_course<<16)|replay_newer(b);
+            // Verify the live room, graphics format and camera after landing.
+            if(frames==600 || (nx_test_world>=0 && frames==4680)){
+                extern int gCurrentFlatItemIndex,gViewLeft[],gSlotViewCenterPos[];
+                extern unsigned nx_title_world,nx_title_time,nx_demo;
+                static const int rooms[8]={155,22,44,66,88,116,130,165};
+                unsigned world=nx_test_world<0?0:nx_test_world;
+                const FrameSnapshot *f=video_snapshot();
+                if(world>=8 || nx_demo!=1 || nx_title_world!=world ||
+                   gCurrentFlatItemIndex!=rooms[world] || nx_title_time<190 ||
+                   f->newer_mode!=13 || gViewLeft[0]<=0 ||
+                   abs(((gSlotViewCenterPos[1]-gViewLeft[0])>>12)-156)>3)_Exit(85);
+                unsigned opaque=0;
+                for(int i=0;i<256*160;i++)opaque+=f->newer_panels[i]>>15;
+                if(opaque<7000)_Exit(86);
+                fprintf(stderr,"Title world %u room %d camera %d logo %u\n",world+1,
+                        gCurrentFlatItemIndex,gViewLeft[0]>>12,opaque);
+            }
+            if(nx_test_world>=0)return 0;
+            if(frames==3300){
+                extern unsigned short *gHandleOrKindEntries[10];
+                unsigned base=gHandleOrKindEntries[0][2]&1023;
+                const unsigned char *obj=(const unsigned char*)0x86400000;
+                check_sprite_data("power-ups",obj+0x8a00,0xf00);
+                check_sprite_data("scores",obj+base*128,0xa00);
+                check_sprite_data("item palettes",(const unsigned char*)video_snapshot()->vram+0x90c00,0x1400);
+                for(unsigned i=0;i<10;i++){
+                    unsigned short *e=gHandleOrKindEntries[i];
+                    if(e[0]!=0x40f8 || e[1]!=0x81f0 || (e[2]&0xf3ff)!=(0x1000+base+2*i)){
+                        fprintf(stderr,"score %u: %x %x %x\n",i,e[0],e[1],e[2]);
+                        _Exit(75);
+                    }
+                }
+            }
             // Hold the title long enough to see the runners, then open a fresh file.
             if(frames==420 && (video_snapshot()->newer_mode!=13 || !gx3d_displayed()->polygon_count))_Exit(73);
             if(frames<600)return 0;
@@ -299,10 +608,61 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
             if(frames>2760 && frames<2860)return 16;
             if(frames==4530)return 4;
             if(frames==4560 && video_snapshot()->newer_mode!=9)_Exit(70);
-            if(frames>=3800)return 0; // Stay on the map after death instead of entering 1-1 again.
+            // Walk into the first enemy. Jump timing depends on how long
+            // the level card stayed up and could miss the return to map.
+            if(frames>3300)return frames<3800?16:0;
             if(frames==1080 && video_snapshot()->newer_mode!=15)_Exit(75);
-            if(frames<=3300)return frames%60<4;
+            return frames%60<4;
         }
+        if(secret_test && frames>2640){
+            // Walk from the actual exit pipe. Starting beside the flag
+            // bypasses the initial object scan that used to miss it.
+            if(frames==3200){
+                extern unsigned char gRevealSetIndices[];
+                extern int gCurrentFlatItemIndex,gSlotViewCenterPos[];
+                if(!b || gCurrentFlatItemIndex!=4 || gRevealSetIndices[0]!=1 ||
+                   (gSlotViewCenterPos[1]>>12)!=1344)_Exit(128);
+                fprintf(stderr,"1-2 secret pole grabbed, exit row 1\n");
+            }
+            return (wide_course<<16)|(frames>2920?16:0)|(frames>=3083 && frames<3110);
+        }
+        if(cave_test && frames>=2710){
+            // Drop down the entrance or jump past a moving scroll limit.
+            // A temporary stop must never pull the wide view backwards.
+            extern int gCurrentViewLeft,gViewLeft[],gSlotRightBounds[],gSlotViewCenterPos[];
+            static int previous_limit,reset_seen;
+            int x=gViewLeft[0]>>12,limit_x=gSlotRightBounds[0]>>12;
+            int expected=x<43?43:x;
+            if(previous_limit-limit_x>128)reset_seen=1;
+            previous_limit=limit_x;
+            if(!b || (gCurrentViewLeft>>12)!=expected || ((expected-(IO32(0x28)>>8))&511)){
+                fprintf(stderr,"1-2 frame %u expected %d got %d\n",frames,expected,gCurrentViewLeft>>12);
+                _Exit(126);
+            }
+            if(frames==2830 && (!reset_seen || (cave_test==2 && (gSlotViewCenterPos[1]>>12)<1545)))_Exit(127);
+            return (wide_course<<16)|16|2048|(frames%53<24);
+        }
+        if(liquid_test && frames>=2800)return (wide_course<<16)|16;
+        if(align_test && frames>2500){
+            extern int gViewLeft[],gViewTop[],nx_pan[],gCurrentViewLeft,gSlotRectLeftRightFixed[2][2];
+            if(frames>=2800 && frames<3250){
+                // Run across 1-1. Compare terrain against the current camera
+                // every tick, including the wrap of the 512-pixel tile map.
+                int x=(gViewLeft[0]+nx_pan[0])>>12,y=gViewTop[0]>>12;
+                int first=(gSlotRectLeftRightFixed[0][0]>>12)+43;
+                int normal=gViewLeft[0]>>12;
+                if(x!=(normal<first?first:normal) || x!=(gCurrentViewLeft>>12))_Exit(119);
+                if(frames==2800 && normal!=first-43)_Exit(120);
+                if(!b || ((x-(IO32(0x28)>>8))&511) || ((y-(IO32(0x2c)>>8))&511)){
+                    fprintf(stderr,"terrain drift at %d, camera %d,%d, BG2 %u,%u\n",
+                        frames,x,y,(IO32(0x28)>>8)&511,(IO32(0x2c)>>8)&511);
+                    _Exit(114);
+                }
+                if(frames==3249 && x<512)_Exit(115);
+            }
+            return (wide_course<<16)|(frames>=2730?16|((frames%60<25)?1:0):0);
+        }
+        if(pipe_test && frames>2500)return frames>=2980 && frames<3050?128:0;
         if(adventure && frames<240)return frames>=210 && frames<=214?128:0;
         if(adventure && frames>=3040)return wide_course<<16;
         if(adventure && frames>2640 && frames<2780)return 16;
@@ -337,6 +697,38 @@ int main(int argc,char**argv){
     if(save_fd<0)return 5;
     void*base=(void*)0x82000000u;
     newer_test=getenv("NSMB_NEWER_TEST")!=NULL;
+    secret_test=!newer_test && getenv("NSMB_SECRET_TEST");
+    if(secret_test){nx_test_room=4;nx_test_entry=1;}
+    pipe_test=!newer_test && getenv("NSMB_PIPE_TEST");
+    align_test=!newer_test && getenv("NSMB_ALIGN_TEST");
+    if(!newer_test && getenv("NSMB_CAVE_TEST")){
+        cave_test=atoi(getenv("NSMB_CAVE_TEST"));
+        nx_test_room=3;nx_test_entry=0;
+        if(cave_test==2){nx_test_x=1440;nx_test_y=416;}
+    }
+    if(!newer_test && getenv("NSMB_LIQUID_TEST"))liquid_test=atoi(getenv("NSMB_LIQUID_TEST"));
+    if(liquid_test){
+        nx_test_room=liquid_test;nx_test_entry=0;
+        switch(liquid_test){
+            case 17:nx_test_x=804;nx_test_y=365;break;
+            case 34:nx_test_x=340;nx_test_y=416;break;
+            case 66:nx_test_x=480;nx_test_y=720;break;
+            default:return 125;
+        }
+    }
+    if(pipe_test){
+        nx_test_room=14;nx_test_entry=0;
+        nx_test_x=280;nx_test_y=1240;
+    }
+    scan_rooms=newer_test && getenv("NSMB_SCAN_ROOMS");
+    nx_tower_test=getenv("NSMB_TOWER_TEST")!=NULL;
+    if(getenv("NSMB_WORLD2_TEST"))nx_world2_test=atoi(getenv("NSMB_WORLD2_TEST"));
+    choose_luigi=newer_test && getenv("NSMB_LUIGI_TEST");
+    hammer_test=newer_test && getenv("NSMB_HAMMER_TEST");
+    newer_replay=newer_test && getenv("NSMB_NEWER_REPLAY")!=NULL;
+    check_vine=newer_replay && getenv("NSMB_VINE_TEST")!=NULL;
+    if(newer_replay)check_empty_bg0();
+    if(newer_test && getenv("NSMB_TITLE_WORLD"))nx_test_world=atoi(getenv("NSMB_TITLE_WORLD"));
     if(mmap(base,0x1a000000,3,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE,-1,0)!=base)return 2;
     FILE*f=fopen(argv[1],"rb");
     size_t bytes=newer_test?67108864:33554432;
@@ -344,6 +736,6 @@ int main(int argc,char**argv){
     fclose(f);
     gx3d_init();
     gpu_enabled=getenv("NSMB_BATCH_TEST")!=NULL;
-    if(!getenv("NSMB_SERIAL"))fprintf(stderr,"render workers %d\n",video_open());
+    if(!scan_rooms && !getenv("NSMB_SERIAL"))fprintf(stderr,"render workers %d\n",video_open());
     game_start();
 }

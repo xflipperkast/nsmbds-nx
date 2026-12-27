@@ -26,16 +26,37 @@ if(nx_newer){
         mStepTimer=0;
         RefreshSlotInfos();
     }
+    if(nx_demo==3)nx_demo=0;
+    if(mState==0 && nx_demo!=2){
+        if(nx_demo)return 1;
+        if(!nx_title_can_enter()){
+            nx_title_frame(0);
+            return 1;
+        }
+        // Newer 1.19 stores the demos in regular courses at entrance 12.
+        static const u8 routes[8][3]={{7,1,2},{1,0,1},{2,0,0},{3,0,0},
+                                      {4,0,0},{5,5,0},{6,1,0},{7,7,0}};
+        RefreshSlotInfos();
+        unsigned slot=gSaveCache.mSlotIndexBlock.mSlotIndex;
+        if(slot>=3)slot=0;
+        nx_title_world=(mSlotInfos[slot].mStatusBits&SLOT_SUMMARY_FLAG_WRITTEN)?
+                       (mSlotInfos[slot].mWorldIndex&7):0;
+#ifndef __aarch64__
+        extern int nx_test_world;
+        if(nx_test_world>=0)nx_title_world=nx_test_world&7;
+#endif
+        const u8 *route=routes[nx_title_world];
+        nx_title_reset();
+        nx_demo=1;
+        SetupCourseAndRequestObject(13,0,route[0],route[1],route[2],0,1,0,1,1,12,1,1,255,1,0,-1);
+        return 1;
+    }
     if(mState==0){
-        nx_runners=1;
-        nx_title_frame(gSaveCache.mWorldIndex&7);
-        if(!nx_title_can_enter() || (!(keys&9) && !touched))return 1;
-        nx_runners=0;
+        nx_demo=0;
         mState=1;
         mStepTimer=0;
         mSlotListSelected=0;
         RefreshSlotInfos();
-        StartSoundId(SE_SYS_DECIDE,NULL);
         nx_file_music=1;
         StartSeqUnlessCurrent(BGM_SELECT,1);
     }else if(mStepTimer){
@@ -48,8 +69,7 @@ if(nx_newer){
             StartSoundId(SE_SYS_BACK,NULL);
             mState=0;
             nx_file_music=0;
-            StartSeqUnlessCurrent(BGM_SELECT,1);
-            nx_title_frame(gSaveCache.mWorldIndex&7);
+            nx_title_reset();
             return 1;
         }
         bool erase=(keys&1024) || (touched && gTouchY[0]>=160 && gTouchX[0]<96);

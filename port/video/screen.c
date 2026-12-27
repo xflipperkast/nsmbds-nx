@@ -17,14 +17,17 @@ uint8_t *g_vram_banks=(uint8_t*)0x86800000u;
 static FrameSnapshot frame;
 const uint16_t *split_tiles;
 void video_lines(unsigned course,const uint32_t *scroll){
+    frame.map=scroll[11];
     frame.newer_mode=scroll[8];
     frame.newer_panels=(const uint16_t*)(uintptr_t)scroll[9];
     split_tiles=course?(const uint16_t*)(uintptr_t)scroll[2]:NULL;
     if(course && scroll[3])memcpy(frame.sprite_x,(const void*)(uintptr_t)scroll[3],sizeof frame.sprite_x);
     else memset(frame.sprite_x,0,sizeof frame.sprite_x);
-    frame.scroll1=course && scroll[0];
-    frame.scroll3=course && scroll[1];
-    frame.castle_bg=course && scroll[4];
+    bool level=course || frame.newer_mode==13;
+    frame.scroll1=level && scroll[0];
+    frame.scroll3=level && scroll[1];
+    frame.castle_bg=level && scroll[4];
+    frame.giant=course && scroll[10];
     frame.party_lives=course?scroll[5]:0;
     if(frame.party_lives){
         memcpy(frame.life_tiles,(void*)(uintptr_t)scroll[6],sizeof frame.life_tiles);
@@ -104,7 +107,7 @@ uint32_t *video_frame(void){
     memcpy(frame.vramcnt,frame.io+0x240,10);
     if(frame.newer_mode && (frame.io[0x1003]&128) && frame.vramcnt[3]==0x84)
         frame.vramcnt[9]=0x83;
-    if(frame.newer_mode==3 || frame.newer_mode==13)frame.io[1]&=~16;
+    if(frame.newer_mode==13)frame.io[1]&=~16;
     memcpy(frame.vram,g_vram_banks,sizeof frame.vram);
 #ifdef __SWITCH__
     static Gx3dFrame empty;
@@ -129,7 +132,16 @@ uint32_t *video_frame(void){
             unsigned c=frame.newer_panels[i];
             if(c&32768){
                 unsigned rgb=(c&31)|((c&992)<<3)|((c&31744)<<6);
-                screens[i/(256*192)][i%(256*192)]=0xff000000|(rgb<<3)|((rgb>>2)&0x070707);
+                uint32_t *dst=&screens[i/(256*192)][i%(256*192)];
+                unsigned ink=0xff000000|(rgb<<3)|((rgb>>2)&0x070707);
+                bool alpha=frame.newer_mode==13 || frame.newer_mode==15;
+                unsigned a=alpha && i<49152?frame.newer_panels[98304+i]:31;
+                if(a==31)*dst=ink;
+                else{
+                    unsigned out=0xff000000;
+                    for(int s=0;s<24;s+=8)out|=((((ink>>s)&255)*a+((*dst>>s)&255)*(31-a))/31)<<s;
+                    *dst=out;
+                }
             }
         }
     }

@@ -191,7 +191,17 @@ void main(){
     int panels=word(0x2618);
     if(panels!=0 && uint(x)<256u){
         int c=halfword(panels+2*(engine*49152+y*256+x));
-        if(c>=32768){lower=rgb(c);upper=lower|int(0xff000000u);}
+        if(c>=32768){
+            int opacity=word(0x261c);
+            int a=engine==0 && opacity!=0?halfword(opacity+2*(y*256+x)):31;
+            int ink=rgb(c);
+            if(a==31){lower=ink;upper=ink|int(0xff000000u);}
+            else if(poly && upper==0)upper=ink|((a*255/31)<<24);
+            else{
+                lower=packRGB((unpackRGB(ink)*a+unpackRGB(lower)*(31-a))/31);
+                upper=packRGB((unpackRGB(ink)*a+unpackRGB(upper)*(31-a))/31)|(upper&int(0xff000000u));
+            }
+        }
     }
     if(engine!=0){
         int m=reg(108);

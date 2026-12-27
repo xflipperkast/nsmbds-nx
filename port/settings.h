@@ -8,6 +8,8 @@ enum { PANEL_W=1280, PANEL_H=720 };
 typedef struct { int x,y,w,h; } Screen;
 extern int option[OPTION_COUNT], fps, selection;
 extern bool menu,course_active;
+extern unsigned map_active;
+bool fullscreen_map(void);
 extern int versus_mode,split_eye;
 extern int multiplayer_panel,multiplayer_choice,adventure_count,connected_pads;
 extern int characters[4];

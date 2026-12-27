@@ -11,7 +11,43 @@ static bool playing(unsigned i){
     return party_player(i) && !(nx_dead&(1u<<i)) && party_player(i)->mIsVisible;
 }
 static unsigned party_lives(unsigned i){return i?nx_lives[i]:GetSlotLivesRemaining(0);}
+static const unsigned party_wait=5*60;
+static struct PartyPassage {
+    SlotPlayer *owner;
+    unsigned ticks;
+    bool ready;
+} passage;
+static unsigned finish_ticks;
+static void party_lead(unsigned index){
+    nx_leader=index;
+    gObjectBySlot[0]=party_player(index);
+}
+static void party_enter(SlotPlayer *player){
+    if(passage.owner || finish_ticks)return;
+    passage.owner=player;
+    passage.ticks=party_wait;
+    party_lead((player->mCreationParam>>8)&3);
+}
+extern "C" int nx_entry_locked(){
+    return nx_party && (passage.owner || finish_ticks);
+}
+extern "C" void nx_entry_tick(){
+    if(!nx_party || !passage.ticks || --passage.ticks)return;
+    if(passage.ready)passage.owner->StartEntranceOrEndLevel(0);
+}
+extern "C" void nx_party_finish(unsigned winner){
+    passage={};
+    party_lead(winner);
+    finish_ticks=party_wait;
+}
+extern "C" void nx_finish_tick(){
+    if(!nx_party || !finish_ticks)return;
+    if(--finish_ticks)gCourseEndFlags&=~0x10u;
+    else gCourseEndFlags|=0x10;
+}
 extern "C" void nx_party_end(unsigned flags){
+    passage={};
+    finish_ticks=0;
     nx_boss=0;
     if(!nx_party)return;
     if(flags&1){
@@ -39,6 +75,9 @@ static bool party_recover(SlotPlayer *player,bool fell){
     unsigned anchor=0;
     while(anchor<nx_party && (anchor==index || !playing(anchor)))++anchor;
     if(nx_dead&(1u<<index))return true;
+    // A hidden player inside a pipe is still alive during the countdown.
+    if(anchor==nx_party && passage.owner && passage.owner!=player)
+        anchor=(passage.owner->mCreationParam>>8)&3;
     if(anchor==nx_party)return false;
     if(!fell && player->mInvulnerableTimer)return true;
     if(!index)RemoveLifeFromSlot(0);
@@ -104,27 +143,6 @@ extern "C" int nx_party_focus(int focus,int *scale){
 static void party_contacts(SlotPlayer *player,unsigned index){
     if(!playing(index) || player->mPaused || player->mKind==SLOT_PLAYER_KIND_DEATH ||
        (player->mActionFlags&(PLAYER_FLAG_HIDDEN|PLAYER_FLAG_DRIVEN_POS_X_AND_ANGLE)))return;
-    for(unsigned i=0;i<nx_party;i++){
-        if(i==index || !playing(i))continue;
-        SlotPlayer *other=party_player(i);
-        if(other->mPaused || other->mKind==SLOT_PLAYER_KIND_DEATH)continue;
-        int dx=player->mPos.x-other->mPos.x;
-        int dy=player->mPos.y-other->mPos.y;
-        if(party_abs(dx)>=13*4096)continue;
-        int height=other->mPower==0?17:28;
-        int own=player->mPower==0?17:28;
-        if(dy>height*4096 || dy< -own*4096)continue;
-        if(dy>=(height-7)*4096 && player->mVelocity.y<0){
-            player->mPos.y=other->mPos.y+height*4096;
-            player->mVelocity.y=player->IsJumpKeyDown()?0x5600:0x3800;
-            player->mNoGravityTimer=3;
-        }else if(dy<(height-7)*4096 && dy> -(own-7)*4096){
-            int dir=dx? (dx>0?1:-1) : (index>i?1:-1);
-            int push=party_clamp((13*4096-party_abs(dx))/2,0,2*4096);
-            player->mPos.x+=dir*push;
-            if(player->mMoveSpeed*dir<0)player->mMoveSpeed/=2;
-        }
-    }
     // Pin the character to the moving edge, retaining vertical physics.
     if(gViewWidth[0]>0){
         int pad=(int)nx_margin*gZoom[0]-9*4096;
@@ -140,8 +158,52 @@ static void party_contacts(SlotPlayer *player,unsigned index){
 #ifndef __aarch64__
 // Exercise the real contact and camera code on a flat stretch of World 1-1.
 extern "C" int nx_party_probe(unsigned frame){
+    // Approach the real 1-1 pole from the left so the level spawns it.
+    // P2 grabs it normally in a pair and destroys it in a trio.
+    if(nx_party==2 || nx_party==3){
+        if(frame==3140 && nx_party==3 && !party_player(1)->TryRequestAllowedPower(SLOT_PLAYER_STATE_POWER_GIANT))return 80;
+        if(frame>=3200 && frame<3470 && !finish_ticks){
+            for(unsigned i=0;i<nx_party;i++){
+                SlotPlayer *v=party_player(i);
+                if(!v)return 79;
+                int x=3100+(frame-3200)*10;
+                if(x>4032)x=4032;
+                v->mPos.x=(i==1?x:x-42-i*14)*4096;
+                v->mPos.y=-400*4096;
+                v->mVelocity.x=v->mVelocity.y=0;
+            }
+        }
+        if(frame==3280 && nx_party==3 && party_player(1)->mPower!=SLOT_PLAYER_STATE_POWER_GIANT)return 81;
+        if(frame==3470 && (!finish_ticks || nx_leader!=1))return 77;
+        if(frame==3800 && party_player(0))return 78;
+        return 0;
+    }
     if(nx_party!=4)return 0;
     SlotPlayer *p=party_player(0),*q=party_player(1),*r=party_player(3);
+    // In the extended run send P2 through 1-1's underground entrance.
+    static int outside;
+    if(frame==3200){
+        for(unsigned i=0;i<4;i++){
+            SlotPlayer *v=party_player(i);
+            v->mInvulnerableTimer=360;
+            v->mPos.x=(96+20*i)*4096;
+        }
+        outside=gCurrentFlatItemIndex;
+        SetFlatItemIndexAndEntryId(0,3);
+        SetSlotEntryById(0,0);
+        party_enter(q);
+        q->StartEntranceOrEndLevel(3);
+    }
+    if(frame>=3200 && frame<3499){
+        if(!passage.ready || passage.owner!=q || gCurrentFlatItemIndex!=outside)return 68;
+    }
+    if(frame>=3499 && frame<3800)return 0;
+    if(frame==3800){
+        if(passage.owner || outside==gCurrentFlatItemIndex)return 69;
+        for(unsigned i=0;i<4;i++){
+            if(!playing(i) || party_abs(party_player(i)->mPos.x-p->mPos.x)>100*4096)return 76;
+        }
+    }
     if(!p || !q || !r)return 46;
     if(frame==3130){
         int original=GetSlotLivesRemaining(0);
@@ -175,16 +237,35 @@ extern "C" int nx_party_probe(unsigned frame){
         nx_party_end(1);
         if(nx_lives[3]!=4 || nx_lives[1]!=4 || nx_lives[2]!=5)return 59;
         r->mIsVisible=1;
-        q->mPos.x=p->mPos.x+9*4096;
+        const ColliderParams &a=p->mCollider.mParams,&b=q->mCollider.mParams;
+        int touch=p->mPos.x+a.mOffsetX-b.mOffsetX+a.mHalfWidth+b.mHalfWidth-3*4096;
+        q->mPos.x=touch;
         q->mPos.y=p->mPos.y;
-        party_contacts(q,1);
-        if(q->mPos.x<=p->mPos.x+9*4096)return 47;
+        q->mInvulnerableTimer=p->mInvulnerableTimer=0;
+        if(!gOverlapFuncs[0](&p->mCollider,&q->mCollider))return 62;
+        SlotPlayer::ResolveSlotObjectContact(&p->mCollider,&q->mCollider);
+        if(q->mPos.x<=touch)return 47;
         if(!nx_guest_life(q->mPos.x,q->mPos.y) || nx_lives[1]!=5)return 52;
         q->mPos.x=p->mPos.x;
-        q->mPos.y=p->mPos.y+15*4096;
+        q->mPos.y=p->mPos.y+a.mOffsetY-b.mOffsetY+a.mHalfHeight+b.mHalfHeight-4096;
         q->mVelocity.y=-4096;
-        party_contacts(q,1);
+        if(!gOverlapFuncs[0](&p->mCollider,&q->mCollider))return 63;
+        SlotPlayer::ResolveSlotObjectContact(&p->mCollider,&q->mCollider);
         if(q->mVelocity.y<=0)return 48;
+        party_enter(q);
+        party_enter(r);
+        for(unsigned t=1;t<party_wait;t++)nx_entry_tick();
+        if(passage.ticks!=1 || passage.owner!=q || !nx_entry_locked())return 64;
+        nx_entry_tick();
+        if(passage.ticks)return 65;
+        nx_party_finish(3);
+        gCourseEndFlags|=0x10;
+        for(unsigned t=1;t<party_wait;t++)nx_finish_tick();
+        if((gCourseEndFlags&0x10) || nx_leader!=3)return 66;
+        nx_finish_tick();
+        if(!(gCourseEndFlags&0x10))return 67;
+        gCourseEndFlags=flags;
+        party_lead(0);
     }
     if(frame>=3140 && frame<3190){
         r->mPos.x=p->mPos.x+340*4096;

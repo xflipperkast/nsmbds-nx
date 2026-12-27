@@ -40,6 +40,10 @@ def prepare(p, s):
     if p.suffix == '.h':
         s = re.sub(r'^extern ((?:const s16 FX_SinCosTable_\[\]|TileMapView \*gTileMapView|const MtxFx43 gNoRotationMatrix);)',r'#ifdef __cplusplus\nextern "C" {\n#endif\nextern \1\n#ifdef __cplusplus\n}\n#endif',s,flags=re.M)
     if p.suffix == '.cpp':
+        # Overlay-local initializers have different bodies. In a single link
+        # GCC can otherwise fold unrelated weak Init::Init symbols together.
+        if 'struct Init {' in s and 'static Init sInit;' in s:
+            s = re.sub(r'\bInit\b', 'Init_' + p.parent.name + '_' + p.stem, s)
         s = re.sub(r'^extern "C" (?=[^(\n;]*\bg\w+[^(\n;]*=)', 'extern ',s,flags=re.M)
     if p.name == 'connection_callback_queue.cpp':
         s = re.sub(r'(?:L"(?:[^"\\]|\\.)*"\s*)+',wide,s)

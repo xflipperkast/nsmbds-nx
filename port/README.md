@@ -6,7 +6,7 @@ For Adventure, install `xdelta3` and place the supplied `Wario and Waluigi model
 
 For optional Newer DS support, leave `a2ddba012e5c3c2096d0be57cc273be5.xdelta` in `decomp/extract/newer/data/patches/` or `decomp/extract/newer patches/`. The build verifies it and copies it to `Mods/NewerDS.xdelta`. The loader accepts the USA 1.19 output only. Native UI and course adaptations reference the [Newer Team source](https://github.com/Newer-Team/NewerSMBDS/tree/26fa83495f5942e8bf0a6b51a7a571f3ad16f782/Assembly). The VCDIFF decoder is adapted from the supplied MKDS Switch project. Host patch tests require zlib development headers.
 
-To compare a Switch run with the independently patched image, enter Newer World 1-1 first, exit the NRO and copy its log. Run `python3 port/verify_newer.py build/newer-reference-1.19.nds build/switch028.log`. The check covers the number of matching mounted file ranges, player animations, opening tiles, world file table, mounted course and sound archive, theme number and four decoded graphics buffers. It does not validate audio playback or compare the entire DS address space.
+To check assets on Switch, start Newer from a fresh launch, enter World 1-1 as the first course, exit the NRO and copy its log. Run `python3 port/verify_newer.py --switch build/NewerDS-1.19-USA.nds build/NSMBDS_NX.log`. The Switch log covers mounted file ranges, animations, opening tiles, world files, course, sound archive, theme and four graphics buffers. The host test also probes power-ups, scores and item palettes.
 
 The settings overlay uses the console's shared standard font. Install the devkitPro Switch portlibs for FreeType, HarfBuzz, libpng, bzip2 and zlib.
 
@@ -35,3 +35,36 @@ The settings test checks layout bounds, touch centres, menu drawing and saving a
 The second test selects Minigames, restarts the native program with the same in-memory save and taps through to Snowball Slalom. The additional `NSMB_BATCH_TEST` runs validate vertex counts and texture ranges without executing Switch shaders. Set `NSMB_SERIAL=1` for a single-threaded comparison.
 
 Run `bash port/test.sh` on x86 Linux with 32-bit GCC and static multilib libraries. The test runs the game code directly, drives input through a new game and captures frames every 60 ticks. It checks for sustained audio during the menus and World 1-1 and reports peak sample levels. Its temporary save stays in memory. It does not exercise the Switch loader, display, audio device or SD writes.
+
+## Newer gameplay comparison
+
+The xdelta check covers every byte in the patched image. The native port must also implement the behavior of Newer's ARM code. With the patch present, `bash port/test.sh` runs the same 4,894 input ticks in standard and widescreen modes. It checks every logged field between the two native runs and the final room, position, lives, coins and score against the patched 1-2 result.
+
+The same suite selects Luigi, checks the level intro sound requests and mixed audio, and climbs the vine in 1-1. The vine test checks the player palette after the warp and returns to the main room. Add `--vine` to both reference and comparison commands below to compare this route with a DS trace.
+
+The room check reads the World 1–8 course tables and boots each populated room in a separate host process with a temporary save. It also checks the three red blocks over the spikes in 1-3 and tries to collect each Yoshi coin with a valid camera view. These checks place the player near the objects. They do not prove the objects can be reached from the start of the course.
+
+The Hammer Suit test starts with power 5, throws at the first enemy, and checks for 200 points and an extra life from a spawned Mega Mushroom reward. A separate 1-2 test checks both projected edges of the water strip in the widescreen GPU batch.
+
+The 1-3 checks compare the P-switch colors and red coins before and after the ring event. The test sets the event directly. The widescreen test also measures the area of submitted leaf triangles, including offscreen geometry. This measures rendering work, not console FPS.
+
+The World 1 tower tests walk from 1-3 to the tower in both games at standard width and widescreen. They check the exit selector on arrival, spawn Mario at the boss door, enter it, start Bowser Jr.'s defeat sequence, accept the save prompt and walk to 1-4. They inspect the temporary save for the normal clear and open road. Newer also has checks for sound group 57 and the opening wipe. A separate original-game test has Mario enter the tower pipe and checks his launch speed and angle.
+
+Open `build/newer-comparison/check/index.html` to filter failed or changed frames and rooms with missing actors. The first successful run records native frame hashes in `baseline.json` there. Later runs fail on changes without replacing that baseline. This is a regression check against the native build. It cannot certify pixel accuracy, a complete playthrough or the Switch GPU. The patch contains four empty room slots and one coin outside the playable views.
+
+To repeat just the room checks after building the host test, run the following from the project root. Add `--record` only after reviewing intended changes.
+
+```sh
+work=${NSMB_BUILD_DIR:-"$HOME/build/nsmbds-nx"}
+python3 port/check_newer_rooms.py "$work/test/game" "$work/combined.nds" "$work/newer-test.nds" build/newer-comparison/check
+```
+
+For an independent reference, use a separately patched USA 1.19 ROM. The optional PC reference tool uses `py-desmume==0.0.9` and Pillow. It runs a temporary ROM copy with a fresh save. Neither dependency ships in the NRO.
+
+```sh
+python3 port/compare_newer.py reference build/NewerDS-1.19-USA.nds build/newer-reference --frames 5 845 905 2525 2705 4505
+work=${NSMB_BUILD_DIR:-"$HOME/build/nsmbds-nx"}
+python3 port/compare_newer.py compare build/newer-reference/ds.log "$work/test/newer-standard.log"
+```
+
+Tick zero is room 0 with the timer at `400*4096 - 108*92`. Each row records the next button mask, held buttons, room, timer, player position, camera origin, coins, score and lives before advancing. The reference samples at a DS frame boundary and the port samples at input polling. A one-tick offset can occur within the same game update. The comparison reports the first mismatch per field, rejects incomplete traces and exits nonzero on any difference. It does not grade individual pixels, audio or unvisited levels.

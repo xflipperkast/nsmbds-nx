@@ -102,6 +102,39 @@ void main(){
     vec2 p=uv;
     if((info.z&0x80000000u)!=0u){result=arena(p);return;}
     vec4 ink=vec4(0.055,0.095,0.16,0.86);
+    if(info.z==8u){
+        if(p.y<84.0){
+            // The life portrait, ribbon and digits are on the sub display.
+            ivec2 q=ivec2((p-vec2(1016,0))/3.0)+ivec2(168,0);
+            if(q.x<170)discard;
+            result=readSub(q);
+            return;
+        }
+        ivec2 q=ivec2((p-vec2(352,300))/2.25);
+        const ivec2 centers[8]=ivec2[8](ivec2(23,136),ivec2(65,136),
+            ivec2(108,117),ivec2(108,157),ivec2(149,136),ivec2(192,117),
+            ivec2(192,157),ivec2(233,136));
+        ivec2 d=abs(q-centers[int(info.w)-3]);
+        int edge=max(d.x,d.y);
+        result=edge==17?vec4(0,0,0,1):edge==16?vec4(1,0.83,0.05,1):vec4(readSub(q).rgb,1);
+        return;
+    }
+    if(p.x>=460.0 && p.x<820.0){
+        // Keep the game's animated marker, checkpoint and flag together.
+        // Strip the flat panel colour without keying out grey sprite edges.
+        vec2 d=p-vec2(640,43);
+        float a=pill(d,vec2(180,39),16.0);
+        if(a<=0.0)discard;
+        ivec2 q=ivec2(floor(d/1.5+vec2(128,66)));
+        vec4 c=readSub(q);
+        vec3 panel=readSub(ivec2(128,93)).rgb;
+        result=q.x>=13 && q.x<243 && any(notEqual(c.rgb,panel))?c:ink;
+        // The navy track originally sat on a light panel.
+        if(q.y>=80 && q.x>=24 && q.x<224 && result.b>0.38 && result.r<0.24 && result.g<0.28)
+            result=vec4(0.61,0.78,1.0,1.0);
+        result.a*=a;
+        return;
+    }
     if((info.z&4u)!=0u && p.x<240.0){result=lifeRow(p,ink);return;}
     vec2 delta=p-vec2(1208,656);
     if(length(delta)<59.0){

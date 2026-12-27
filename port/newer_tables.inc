@@ -43,6 +43,9 @@ static void newer_tables(void){
     IMPORT(gCyclePaletteFileIds,0x31494,304);
     IMPORT(gSecondPaletteFileIds,0x315c4,304);
     IMPORT(gBg2ScreenFileIds,0x316f4,304);
+    // ObjectKindRow contains no pointers. This includes the nonzero
+    // activation bounds for the patch's extra prizes (sprite 18).
+    IMPORT(gKindIndexRows,0x2cbbc,326*20);
 #undef IMPORT
     extern u8 gWorld1NodePositionsAndReveals[],gWorld5NodePositionsAndReveals[];
     extern u8 gWorld6Nodes[],gWorld8Nodes[],gWorldFileIds[];

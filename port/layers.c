@@ -11,7 +11,8 @@ typedef struct {
     uint32_t width,scroll1,scroll3,poly;
     uint32_t terrain,castle_bg;
     uint32_t panels;
-    uint8_t pad[228];
+    uint32_t title_alpha;
+    uint8_t pad[224];
     VramMap pages;
     uint8_t reserved[0x900-sizeof(VramMap)];
     uint32_t sprites[2][12][(SPLIT_WIDTH+15)/16][4];
@@ -21,7 +22,7 @@ _Static_assert(__builtin_offsetof(LayerInput,info)==0x6600,"sprite offset");
 _Static_assert(__builtin_offsetof(LayerInput,terrain)==0x2610,"terrain offset");
 _Static_assert(__builtin_offsetof(LayerInput,castle_bg)==0x2614,"castle background offset");
 _Static_assert(__builtin_offsetof(LayerInput,pages)==0x2700,"page offset");
-static void bins(LayerInput *in,int e,LayerBounds *b,const int16_t *sprite_x){
+static void bins(LayerInput *in,int e,LayerBounds *b,const int16_t *sprite_x,bool map){
     static const int w[12]={8,16,32,64,16,32,32,64,8,8,16,32};
     static const int h[12]={8,16,32,64,8,8,16,32,16,32,32,64};
     int width=e?256:in->width,margin=(width-256)/2;
@@ -34,6 +35,11 @@ static void bins(LayerInput *in,int e,LayerBounds *b,const int16_t *sprite_x){
         int x=(int)(c&255)-(int)(c&256),y=a&255;
         // A world sprite at x=300 otherwise decodes as x=-212.
         if(margin && (sprite_x[i]&511)==(c&511))x=sprite_x[i];
+        // Anchor only the map counters and item ring. Keep dialogs centered.
+        if(map && margin){
+            if(x>=0 && x<96 && (y<=24 || (y>=160 && y<192)))x-=margin;
+            if(x>=208 && y>=144 && y<192)x+=margin;
+        }
         int bw=w[shape]*scale,bh=h[shape]*scale;
         if(x>=256+margin || x+bw<=-margin)continue;
         in->info[e][i]=w[shape]|(h[shape]<<8)|((unsigned)x<<16);
@@ -55,6 +61,9 @@ void upload_layers(const FrameSnapshot *f,void *dst,LayerBounds *b){
     static LayerInput in;
     memset(&in,0,sizeof in);
     memcpy(in.io,f->io,sizeof f->io);
+    // Engine A's BG0 is still a 3D plane on frames with no polygons
+    // (e.g. while the player blinks). Never sample its VRAM as a 2D map.
+    if((in.io[0]&8) && !gpu_frame)in.io[1]&=~1;
     memcpy(in.palette,f->palette,sizeof f->palette);
     memcpy(in.oam,f->oam,sizeof f->oam);
     memcpy(in.line1,f->line1,sizeof f->line1);
@@ -68,8 +77,8 @@ void upload_layers(const FrameSnapshot *f,void *dst,LayerBounds *b){
     for(int i=1;i<4;i++)if((in.io[1]&(1<<i)) && (in.io[8+i*2]&3)<(in.io[8]&3))full=true;
     b->black=gpu_frame && !(in.io[1]&14) && !(in.palette[0]|in.palette[1]);
     for(int j=0;j<12;j++){b->left[j]=full?0:in.width;b->right[j]=full?in.width:0;}
-    bins(&in,0,b,f->sprite_x);
-    bins(&in,1,b,NULL);
+    bins(&in,0,b,f->sprite_x,f->map!=0);
+    bins(&in,1,b,NULL,false);
     VramMap map;
     vram_map_build(&map,f->vramcnt);
     unsigned offset=sizeof in;
@@ -87,9 +96,12 @@ void upload_layers(const FrameSnapshot *f,void *dst,LayerBounds *b){
         memcpy((uint8_t*)dst+offset,src,16384);
         offset+=16384;
     }
-    if(f->newer_mode>1 && offset+2*256*192*2<=LAYER_BYTES-4096){
+    bool panel_alpha=f->newer_mode==13 || f->newer_mode==15;
+    unsigned panel_bytes=(panel_alpha?3:2)*256*192*2;
+    if(f->newer_mode>1 && offset+panel_bytes<=LAYER_BYTES-4096){
         in.panels=offset;
-        memcpy((uint8_t*)dst+offset,f->newer_panels,2*256*192*2);
+        if(panel_alpha)in.title_alpha=offset+2*256*192*2;
+        memcpy((uint8_t*)dst+offset,f->newer_panels,panel_bytes);
         b->black=false;
         for(int j=0;j<12;j++){b->left[j]=0;b->right[j]=in.width;}
     }

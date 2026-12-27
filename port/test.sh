@@ -39,18 +39,96 @@ gcc -m32 -pthread -no-pie -fno-pie -static -O2 -g -fno-strict-aliasing -ffunctio
 if [ -f "$patch" ]; then
     NSMB_NEWER_TEST=1 timeout 60 ./game ../combined.nds 4650 2>&1 | tee newer-test.log
     python3 ../port/verify_newer.py ../newer-test.nds newer-test.log
+    python3 ../port/compare_newer.py inputs >newer-route.txt
+    NSMB_NEWER_TEST=1 NSMB_NEWER_REPLAY=1 timeout 120 ./game ../combined.nds 9400 \
+        <newer-route.txt 2>newer-standard.log
+    NSMB_NEWER_TEST=1 NSMB_NEWER_REPLAY=1 NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 \
+        timeout 120 ./game ../combined.nds 9400 <newer-route.txt 2>newer-wide.log
+    python3 ../port/compare_newer.py regression newer-standard.log newer-wide.log
+    python3 ../port/compare_newer.py inputs --vine >newer-vine.txt
+    NSMB_NEWER_TEST=1 NSMB_NEWER_REPLAY=1 NSMB_VINE_TEST=1 timeout 120 ./game ../combined.nds 9400 \
+        <newer-vine.txt 2>newer-vine.log
+    NSMB_NEWER_TEST=1 NSMB_LUIGI_TEST=1 timeout 90 ./game ../combined.nds 3600 2>newer-luigi.log
+    NSMB_NEWER_TEST=1 NSMB_HAMMER_TEST=1 timeout 90 ./game ../combined.nds 3660 2>newer-hammer.log
+    NSMB_NEWER_TEST=1 NSMB_TOWER_TEST=1 timeout 90 ./game ../combined.nds 6000 2>newer-tower.log
+    NSMB_NEWER_TEST=1 NSMB_WORLD2_TEST=1 NSMB_MAP_TEST=1 NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game ../combined.nds 3500 2>newer-map.log
+    grep -q 'World Select opened and closed' newer-map.log
+    NSMB_NEWER_TEST=1 NSMB_WORLD2_TEST=2 timeout 60 ./game ../combined.nds 3500 2>newer-world2.log
+    grep -q 'Tower save road 000000c0' newer-tower.log
+    NSMB_NEWER_TEST=1 NSMB_TOWER_TEST=1 NSMB_WIDE_TEST=1 NSMB_BATCH_TEST=1 \
+        timeout 90 ./game ../combined.nds 6000 2>newer-tower-wide.log
+    test "$(grep -c 'Newer hammer throw' newer-hammer.log)" = 3
+    grep -Eq 'Newer hammer hit +00000053' newer-hammer.log
+    # Widescreen geometry at the water, end of the cavern and forest platforms.
+    NSMB_SCAN_ROOMS=1 NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 NSMB_NEWER_TEST=1 \
+        timeout 90 ./game ../combined.nds 3420 >newer-scenes.txt 2>newer-water.log <<'EOF'
+206 3 0 1072 443
+207 3 0 4640 245
+208 4 0 -1 -1
+209 6 0 818 808
+210 6 0 1136 894
+211 6 0 1450 863
+212 6 0 3264 845
+213 6 0 5120 842
+214 6 0 1450 863
+215 14 0 -1 -1
+216 0 0 -1 -1
+217 0 0 4880 464
+218 14 0 -1 -1
+219 3 0 4840 345
+220 6 0 5700 850
+221 3 0 -1 -1
+222 6 0 3264 845
+223 19 0 -1 -1
+EOF
+    diff <(seq 206 223 | sed 's/$/ 0/') newer-scenes.txt
+    test "$(grep -c 'red coin enabled 00000001' room-214.log)" -ge 4
+    for effect in 001d0004 001d0005 001d0001 001d000b 00190000 00190004 001d000d 001d0006; do
+        grep -Eq "Newer intro effect +$effect" newer-luigi.log
+    done
+    (ulimit -c 0
+     python3 "$repo/port/check_newer_rooms.py" ./game ../combined.nds ../newer-test.nds \
+         "$repo/build/newer-comparison/check")
+    grep -Eq 'Newer title effect +00000ae8' newer-test.log
+    for world in 0 1 2 3 4 5 6 7; do
+        NSMB_NEWER_TEST=1 NSMB_TITLE_WORLD="$world" timeout 90 ./game ../combined.nds 4690
+    done
     grep -Eq 'Newer scene music +00000ae5' newer-test.log
     grep -Eq 'Newer scene music +00000aee' newer-test.log
     grep -Eq 'Newer file effect +00190000' newer-test.log
     grep -Eq 'Newer file effect +001c001c' newer-test.log
 fi
+NSMB_TOWER_TEST=1 timeout 90 ./game "$rom" 6000 2>tower.log
+# Enter World 2 from the castle, dismiss the save prompt and hold Right.
+# Clean arrivals and old pending reveals must all stop at 2-1.
+NSMB_WORLD2_TEST=1 NSMB_MAP_TEST=1 NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 3500 2>wide-map.log
+grep -q 'World Select opened and closed' wide-map.log
+for arrival in 1 2 5; do
+    NSMB_WORLD2_TEST=$arrival timeout 60 ./game "$rom" 3500 2>"world2-$arrival.log"
+done
+NSMB_TOWER_TEST=1 NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 90 ./game "$rom" 6000 2>tower-wide.log
+NSMB_PIPE_TEST=1 timeout 60 ./game "$rom" 3300 2>pipe.log
+NSMB_ALIGN_TEST=1 NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 3300 2>align.log
+NSMB_SECRET_TEST=1 timeout 60 ./game "$rom" 3300 2>secret.log
+NSMB_SECRET_TEST=1 NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 3300 2>secret-wide.log
+grep -q 'secret pole grabbed' secret.log
+grep -q 'secret pole grabbed' secret-wide.log
+for cave in 1 2; do
+    NSMB_CAVE_TEST=$cave NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 2850 2>"cave-$cave.log"
+done
+# Check both edges on every tick of a walk through lava, water and poison.
+for room in 17 34 66; do
+    NSMB_LIQUID_TEST=$room NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 2940 2>"liquid-$room.log"
+done
+grep -q 'Pipe tilt 00000000' pipe.log
+grep -q 'Pipe speed 00008000' pipe.log
 timeout 60 ./game "$rom" 3750 pause
 timeout 60 ./game "$rom" 3300 item
 timeout 45 ./game "$rom" 1200 mini
 NSMB_BATCH_TEST=1 timeout 60 ./game "$rom" 3600
 NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 3600
 for players in 2 3 4; do
-    NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 3500 adventure "$players"
+    NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 4100 adventure "$players"
 done
 NSMB_BATCH_TEST=1 timeout 45 ./game "$rom" 1200 mini
 NSMB_BATCH_TEST=1 timeout 60 ./game "$rom" 6000 split 2>split.log

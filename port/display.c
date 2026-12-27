@@ -75,7 +75,7 @@ static void open_scene(void){
     dkShaderInitialize(&hud_shader,&sh);
     DkImageLayoutMaker lm;
     dkImageLayoutMakerDefaults(&lm,dev);
-    lm.flags=DkImageFlags_UsageRender;
+    lm.flags=DkImageFlags_UsageRender|DkImageFlags_HwCompression;
     lm.format=DkImageFormat_ZF32;
     lm.dimensions[0]=MAX_W;lm.dimensions[1]=TARGET_H;
     scene_mem=images(&scene,&target,1,MAX_W,TARGET_H,false);
@@ -90,7 +90,7 @@ static void open_scene(void){
 static void scale_screen(int slot,int i,DkImageView *from,DkImageRect r){
     Screen b=screen_bounds(i);
     if(!b.w)return;
-    if(fullscreen_course() && batch.width==256)b=(Screen){160,0,960,720};
+    if((fullscreen_course() || fullscreen_map()) && batch.width==256)b=(Screen){160,0,960,720};
     DkImageRect d={b.x,b.y,0,b.w,b.h,1};
     dkCmdBufBlitImage(cmd,from,&r,&view[slot],&d,
         option[FILTER]?DkBlitFlag_FilterLinear:DkBlitFlag_FilterNearest,0);
@@ -116,11 +116,12 @@ static void draw_foreground(unsigned scale){
 static void draw_scene(int slot,bool capture){
     const FrameSnapshot *f=video_snapshot();
     bool split=split_course && batch.top && batch.width==SPLIT_WIDTH && !capture;
-    bool hud=split || (fullscreen_course() && batch.top && batch.width==342 && option[HUD]);
+    bool map=fullscreen_map() && batch.top && batch.width==342 && !capture;
+    bool hud=map || split || (fullscreen_course() && batch.top && batch.width==342 && option[HUD]);
     bool only3d=capture && (f->io[0x67]&1);
     // Keep the 2D artwork in output space. Only the polygon pass needs
     // supersampling; its premultiplied RGBA resolves over the backdrop.
-    bool wide=gpu_frame && batch.width==342 && fullscreen_course() && !capture;
+    bool wide=gpu_frame && batch.width==342 && (fullscreen_course() || map) && !capture;
     if(hud){
         for(int i=0;i<3;i++){
             GpuVertex v=batch.vertices[6+i];
@@ -129,6 +130,10 @@ static void draw_scene(int slot,bool capture){
             if(!split && option[LIVES] && f->party_lives){
                 v.bright|=4;
                 v.kind=f->party_lives;
+            }
+            if(map){
+                v.bright=8;
+                v.kind=f->map;
             }
             if(split){
                 v.format=batch.width;
@@ -150,6 +155,9 @@ static void draw_scene(int slot,bool capture){
     dkCmdBufDispatchCompute(cmd,(batch.width+15)/16,24,2);
     dkCmdBufBarrier(cmd,DkBarrier_Primitives,DkInvalidateFlags_Shader);
     int scale=gpu_frame && !capture?option[SCALE]:1;
+    // At 4x the widened map already covers 1368x768. Limit overdraw
+    // from the overlapping terrain and scenery without changing courses.
+    if(map && scale>4)scale=4;
     if(split && scale>SPLIT_SCALE)scale=SPLIT_SCALE;
     DkImageRect main={0,0,0,batch.width*scale,192*scale,1};
     DkImageRect sub={0,MAX_H,0,256,192,1};
@@ -175,7 +183,7 @@ static void draw_scene(int slot,bool capture){
     dkDepthStencilStateDefaults(&depth);
     depth.depthTestEnable=depth.depthWriteEnable=0;
     dkCmdBufBindDepthStencilState(cmd,&depth);
-    if(!fullscreen_course()){
+    if(!fullscreen_course() && !map){
         viewport(sub);
         dkCmdBufDraw(cmd,DkPrimitive_Triangles,3,1,6,0);
     }
@@ -279,9 +287,13 @@ static void draw_scene(int slot,bool capture){
         dkCmdBufBindShaders(cmd,DkStageFlag_GraphicsMask,pipeline,2);
         viewport((DkImageRect){0,0,0,1280,720,1});
         bool party=f->party_lives && option[LIVES];
-        const DkScissor clips[]={{16,0,222,party?246:68},{1072,0,208,68},{1144,592,136,128}};
-        for(int i=0;i<3;i++){
-            dkCmdBufSetScissors(cmd,0,&clips[i],1);
+        // The Mega Mushroom destruction meter occupies the same central area.
+        const DkScissor clips[]={{16,0,222,party?246:68},{1072,0,208,68},{1144,592,136,128},
+                                 {460,4,360,78}};
+        const DkScissor map_clips[]={{1016,0,264,84},{352,300,576,387}};
+        int n=map?(f->map>=3?2:1):(f->giant?3:4);
+        for(int i=0;i<n;i++){
+            dkCmdBufSetScissors(cmd,0,map?&map_clips[i]:&clips[i],1);
             dkCmdBufDraw(cmd,DkPrimitive_Triangles,3,1,batch.count,0);
         }
         dkCmdBufBarrier(cmd,DkBarrier_Full,DkInvalidateFlags_Image);
@@ -333,19 +345,27 @@ static void overlay(int slot){
         composite(slot,bitmap,720,r,r,true);
         return;
     }
-    if(option[FPS]){
+    unsigned hint=fullscreen_map() && map_active>=2?(map_active==2?1:2):0;
+    if(option[FPS] || hint){
         int x=option[CORNER]&1?1172:12;
         int y=option[CORNER]&2?676:12;
         if(fullscreen_course()){
             if(option[CORNER]&1)x-=hud&&y>500?130:0;
             if(hud && y<100)y=video_snapshot()->party_lives && x<256?252:72;
+        }else if(fullscreen_map()){
+            y=y<100?122:510;
         }else if(versus_mode==1 && course_active){x=12;y=312;}
         else if(option[LAYOUT]<2 && !(option[CORNER]&1))x=972;
         static int previous=-1;
         static uint32_t counter[PANEL_W*32];
-        if(fps!=previous){settings_draw(counter);previous=fps;}
+        static unsigned last_hint;
+        if(fps!=previous || last_hint!=hint){settings_draw(counter);previous=fps;last_hint=hint;}
         DkImageRect r={0,0,0,96,32,1},d={x,y,0,96,32,1};
-        composite(slot,counter,32,r,d,false);
+        if(hint){
+            DkImageRect src={100,0,0,320,32,1},dst={480,hint==1?668:254,0,320,32,1};
+            composite(slot,counter,32,src,dst,true);
+            if(option[FPS])dkCmdBufBlitImage(cmd,&panel,&r,&view[slot],&d,0,255);
+        }else composite(slot,counter,32,r,d,false);
     }
 }
 void display_frame(const void*pixels){
@@ -364,7 +384,7 @@ void display_frame(const void*pixels){
     (void)pixels;
     bool capture=!menu && (video_snapshot()->io[0x67]&128);
     draw_scene(slot,capture);
-    if(menu||option[FPS])overlay(slot);
+    if(menu||option[FPS]||fullscreen_map())overlay(slot);
     dkQueueSubmitCommands(queue,dkCmdBufFinishList(cmd));
     dkQueueSignalFence(queue,&entry->fence,true);
     entry->submitted=true;

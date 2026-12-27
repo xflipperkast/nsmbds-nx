@@ -38,13 +38,45 @@ Start with the unmodified USA `nsmb.nds` next to the NRO. Put the matching USA p
 
 The port verifies the patch result in memory. It uses `newer.sav` and `newer.bak` for Newer, separate from `nsmb.sav` and `nsmb.bak`. On the world map press **Minus** to see Star Coins, **L / R** to browse visited worlds, **A** to travel and **B** to close.
 
-Version 0.1.19 mounts all 3,149 Newer files and their directory table. Press **A** at the running title to open Newer file select. Choose a slot with **Left / Right** and press **A** to play. **B** returns to the title. An empty slot starts the chase and story card. An existing save resumes on the map. The port loads separate music for file select and the opening. Use Vanilla for Multiplayer and Minigames. Some custom actors, scene-specific music changes, cutscenes, bosses and menus are still missing. Later levels may be impassable. Use Vanilla for LAN.
+Press **A** at the title prompt to open file select. Choose a slot with **Left / Right** and press **A** to play. **B** returns to the title. An empty slot starts the chase and story card. An existing save resumes on the map.
+
+On the level intro, press **Minus** (DS Select), choose Mario or Luigi with **Left / Right** and confirm with **A**.
+
+Version 0.1.34 fixes the missing red flag and unresponsive secret goal in vanilla 1-2. When widescreen activates after a room loads, the game checks for objects that became visible on either side.
+
+Version 0.1.33 extends **Display → Widescreen** to world maps. The wide map renders at up to 4× (1368 × 768) to reduce GPU load. Levels keep your selected 3D scale. Press **Minus** to open World Select, **Left / Right** or **L / R** to browse visited worlds, **A** to travel and **B** to close. Vanilla shows the map in an overlay. Newer keeps its two-screen Star Coin selector.
+
+Version 0.1.32 fixes sideways camera jumps in vanilla 1-2. Widescreen framing uses the room edges while the original camera handles temporary scrolling limits.
+
+Version 0.1.31 extends water, lava and poison to the left edge in widescreen and reduces the cost of drawing castle embers at high resolutions.
+
+Version 0.1.30 holds the widescreen camera at room edges until the player moves far enough to scroll. Rooms narrower than the widescreen view are centered. Wrapping courses keep their continuous scrolling.
+
+Version 0.1.29 adds the course progress bar to the top center of the widescreen Level HUD. The Mega Mushroom meter takes its place while giant. Map reveals are now bounded to the current world, and first arrival in World 2 discards stray pending roads left by older tower clears.
+
+Version 0.1.28 synchronizes terrain and sprites with the 3D camera in the original game and Newer. This fixes objects appearing to slide against the ground while walking.
+
+Version 0.1.27 fixes a map travel bug shared by the original game and Newer. Walking to a level could overwrite the exit selector, preventing a tower clear from revealing the next road and offering to save.
+
+Version 0.1.26 restores Newer's circular level transitions and corrects the vertical pipe launch in the original World 1 tower.
+
+Version 0.1.25 restores the moving red coins and P-switch palette in 1-3 and enables Newer's extra sound groups. The renderer skips transparent parts of falling leaf textures. The World 1 tower can resume an interrupted road reveal after a recorded normal clear.
+
+Version 0.1.24 adds Hammer Suit throws. Press **Run** to throw, or hold **Up** when throwing for a higher arc. It also corrects the Mega Mushroom reward icon palette and extends water across the widescreen view.
+
+Version 0.1.23 restored the level intro sounds, Newer prize pickups and World 1 leaves. It fixed player colors on room changes, cloud scrolling in 1-1, the three fast falling blocks over spikes in 1-3 and a startup crash in boss rooms.
+
+The port mounts all 3,149 Newer files and their directory table. It loads separate music for file select and the opening. Some custom actors, scene-specific music changes, cutscenes, bosses and menus are still missing. Later levels may be impassable. Use Vanilla for Multiplayer, LAN and Minigames.
+
+The [Newer comparison guide](port/README.md#newer-gameplay-comparison) covers automated room loads, Yoshi coin pickups, the 1-1 vine and the replay into 1-2. Camera updates and course entry timing still differ from the patched ROM.
 
 ## Adventure
 
 Choose **Multiplayer → Adventure**. Use **X** for Switch controller setup and **Left / Right** to choose two, three or four players. **A** opens the normal file menu. Each active player spawns in the course even if their controller is still waiting to connect.
 
 P1 is Mario and controls the world map and file progression. Press **Y** to select a guest slot, then **Up / Down** to choose Luigi, Waluigi or Wario. Choosing a character already in play swaps the two guests. The group shares one camera that widens up to 1.25× as players spread apart. Players can push each other sideways and bounce off teammates. The screen edges keep the group together.
+
+From 0.1.20, Adventure uses Mario vs. Luigi player collisions. When a player enters a regular pipe or door, the group follows after five seconds of gameplay. The first flagpole grab or Mega Mushroom pole destruction starts a five-second countdown to the world map.
 
 Each player has a separate life count. Press **A** on your own controller to rejoin a surviving teammate after a death. Rejoining requires a remaining life and is disabled during boss fights. If you run out, a teammate clearing the level grants you four lives. Guest lives last for the current Adventure session. The original save format is unchanged.
 

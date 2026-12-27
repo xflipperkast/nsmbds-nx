@@ -22,6 +22,8 @@ static TexEntry s_cache[512];
 static int s_cache_count;
 static const uint32_t *s_textures[GX_MAX_POLYGONS];
 static unsigned offsets[GX_MAX_POLYGONS];
+static unsigned texel_cursor;
+static bool texture_overflow;
 GpuBatch batch;
 bool gpu_enabled, gpu_frame;
 bool wide_course,split_course;
@@ -38,11 +40,16 @@ static const uint32_t *texture(const VramMap *map, const uint8_t *vram, uint32_t
         return NULL;
     }
     uint32_t w = TEX_WIDTH(teximage), h = TEX_HEIGHT(teximage);
-    uint32_t *t = malloc(w * h * 4);
+    // Decode directly behind the three screen layers. Nothing from the
+    // preceding frame is reused, including when VRAM or palettes change.
+    bool fits=w*h<=MAX_TEXELS-texel_cursor;
+    uint32_t *t = fits ? batch.pixels+texel_cursor : malloc(w*h*4);
     if (!t || !tex_decode(map, vram, teximage, pltt, t)) {
-        free(t);
+        if(!fits)free(t);
         return NULL;
     }
+    if(fits)texel_cursor+=w*h;
+    else texture_overflow=true;
     s_cache[s_cache_count].teximage = key;
     s_cache[s_cache_count].pltt = pltt;
     s_cache[s_cache_count].texels = t;
@@ -51,7 +58,11 @@ static const uint32_t *texture(const VramMap *map, const uint8_t *vram, uint32_t
 }
 
 static void cache_clear(void) {
-    for (int i = 0; i < s_cache_count; i++) free(s_cache[i].texels);
+    if(texture_overflow)for(int i=0;i<s_cache_count;i++){
+        uintptr_t address=(uintptr_t)s_cache[i].texels;
+        if(address-(uintptr_t)batch.pixels>=sizeof batch.pixels)free(s_cache[i].texels);
+    }
+    texture_overflow=false;
     s_cache_count = 0;
 }
 
@@ -172,10 +183,14 @@ static int clip_near(const V *in, int n, V *out) {
 
 // Decode each visible texture once before sharing read-only data across rows.
 #endif
+static unsigned render_width(bool top){
+    return wide_course && top ? (split_course?SPLIT_WIDTH:342) : 256;
+}
 void prepare_textures(const Gx3dFrame *frame, const FrameSnapshot *f) {
     VramMap map;
     vram_map_build(&map, f->vramcnt);
     cache_clear();
+    texel_cursor=2*render_width(gpu2d_engine_a_on_top(f))*192+PIXELS;
     for (uint32_t i = 0; i < frame->polygon_count; i++) {
         const GxPolygon *p = &frame->polygons[i];
         if (p->hidden) continue;
@@ -183,14 +198,82 @@ void prepare_textures(const Gx3dFrame *frame, const FrameSnapshot *f) {
     }
 }
 
+// Leaves and castle embers repeat across the screen. Bound the visible
+// texels in disjoint cells and clip each repetition at its UV seams.
+typedef struct { int l,t,r,b; } ParticleRect;
+typedef struct { const uint32_t *pixels; int count; ParticleRect rect[16]; } ParticleSheet;
+static ParticleSheet particles[6];
+static unsigned sheets;
+
+static bool particle_grid(const GpuVertex *v,unsigned remaining){
+    unsigned fmt=v->format&0x3fff0000,attr=v->attr&0x1fffff;
+    bool leaves=attr==0x198080 && fmt==0x05c30000;
+    bool embers=attr==0x1e8080 && (fmt==0x2a430000 || fmt==0x2ac30000);
+    if(!leaves && !embers)return false;
+    int height=TEX_HEIGHT(v->format);
+    if(v[2].s-v->s!=128 || (v[2].t-v->t!=height && !(leaves && v[2].t-v->t==128)) ||
+       v->x!=v[1].x || v->y!=v[3].y || v[2].x!=v[3].x || v[2].y!=v[1].y ||
+       v->s!=v[1].s || v->t!=v[3].t || v[2].s!=v[3].s || v[2].t!=v[1].t)return false;
+    for(int i=1;i<4;i++)
+        if(v[i].w!=v->w || v[i].z!=v->z || v[i].color!=v->color)return false;
+    const uint32_t *pixels=batch.pixels+v->offset;
+    unsigned n=0;
+    while(n<sheets && particles[n].pixels!=pixels)n++;
+    if(n==sizeof particles/sizeof particles[0])return false;
+    ParticleSheet *sheet=particles+n;
+    if(n==sheets){
+        sheets++;
+        sheet->pixels=pixels;
+        sheet->count=0;
+        for(int y=0;y<height;y+=16)for(int x=0;x<128;x+=16){
+            ParticleRect a={128,height,0,0};
+            for(int j=y;j<y+16;j++)for(int i=x;i<x+16;i++){
+                if(!(pixels[j*128+i]>>24))continue;
+                if(i<a.l)a.l=i;
+                if(j<a.t)a.t=j;
+                if(i>=a.r)a.r=i+1;
+                if(j>=a.b)a.b=j+1;
+            }
+            if(a.r){
+                if(sheet->count==16){sheet->count=17;return false;}
+                sheet->rect[sheet->count++]=a;
+            }
+        }
+    }
+    if(sheet->count>16 || batch.count+6*(remaining+6*sheet->count)>GX_MAX_POLYGONS*6+9)return false;
+    float dx=(v[2].x-v->x)/128,dy=(v[2].y-v->y)/(v[2].t-v->t);
+    for(int y=(int)floorf(v->t/height)*height;y<v[2].t;y+=height)
+    for(int x=(int)floorf(v->s/128)*128;x<v[2].s;x+=128)
+    for(int i=0;i<sheet->count;i++){
+        ParticleRect a=sheet->rect[i];
+        float l=fmaxf(v->s,x+a.l),r=fminf(v[2].s,x+a.r);
+        float t=fmaxf(v->t,y+a.t),b=fminf(v[2].t,y+a.b);
+        if(l>=r || t>=b)continue;
+        GpuVertex *out=batch.vertices+batch.count;
+        for(int k=0;k<4;k++){
+            GpuVertex p=*v;
+            p.s=k>=2?r:l;
+            p.t=k==1 || k==2?b:t;
+            p.x=v->x+dx*(p.s-v->s);
+            p.y=v->y+dy*(p.t-v->t);
+            out[k==3?5:k]=p;
+        }
+        out[3]=out[0];
+        out[4]=out[2];
+        batch.count+=6;
+    }
+    return true;
+}
+
 // Three full-screen triangles provide the background, foreground and
 // independent second screen. Polygon lists start at vertex nine.
 bool batch_prepare(const Gx3dFrame *g, bool top, uint16_t brightness) {
     batch.top=top;
+    sheets=0;
     batch.count=9;
-    batch.width=wide_course && top ? (split_course?SPLIT_WIDTH:342) : 256;
-    batch.used=2*batch.width*192+PIXELS;
-    unsigned base[512];
+    batch.width=render_width(top);
+    if(texture_overflow)return false;
+    batch.used=texel_cursor;
     for(int k=0;k<3;k++){
         for(int i=0;i<3;i++){
             float s=i==1?2:0, t=i==2?2:0;
@@ -199,21 +282,10 @@ bool batch_prepare(const Gx3dFrame *g, bool top, uint16_t brightness) {
                 .format=k==2?256:batch.width,.offset=k*batch.width*192,.kind=k+1,.bright=k==2?0:brightness};
         }
     }
-    for(int i=0;i<s_cache_count;i++){
-        TexEntry *e=s_cache+i;
-        unsigned size=TEX_WIDTH(e->teximage)*TEX_HEIGHT(e->teximage);
-        if(size>MAX_TEXELS-batch.used)return false;
-        base[i]=batch.used;
-        memcpy(batch.pixels+batch.used,e->texels,size*4);
-        batch.used+=size;
-    }
     for(unsigned i=0;i<g->polygon_count;i++){
         const GxPolygon *p=g->polygons+i;
         if(p->hidden || !s_textures[i])continue;
-        int j=0;
-        while(j<s_cache_count && s_cache[j].texels!=s_textures[i])j++;
-        if(j==s_cache_count)return false;
-        offsets[i]=base[j];
+        offsets[i]=s_textures[i]-batch.pixels;
     }
     for(int pass=0;pass<2;pass++){
         for(unsigned i=0;i<g->polygon_count;i++){
@@ -236,6 +308,7 @@ bool batch_prepare(const Gx3dFrame *g, bool top, uint16_t brightness) {
                     p->attr,s_textures[i]?p->teximage:0,offsets[i],brightness,0};
                 v[k].x*=256.f/batch.width;
             }
+            if(pass && p->count==4 && particle_grid(v,g->polygon_count-i-1))continue;
             static const unsigned index[]={0,1,2,0,2,3};
             for(unsigned k=0;k<(p->count==3?3:6);k++)batch.vertices[batch.count++]=v[index[k]];
         }

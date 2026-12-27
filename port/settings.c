@@ -14,7 +14,7 @@ static const struct { const char *key,*name; int min,max,step; } rows[]={
     {"volume","VOLUME",0,100,5},
     {"music_volume","MUSIC",0,100,5},
     {"effects_volume","EFFECTS",0,100,5},
-    {"solo_widescreen","Level widescreen",0,1,1},
+    {"solo_widescreen","Widescreen",0,1,1},
     {"level_hud","Level HUD",0,1,1},
     {"item_button","Reserve item",0,2,1},
     {"star_coins","Star Coins",0,1,1},
@@ -26,6 +26,8 @@ const char *mod_status;
 int option[OPTION_COUNT]={4,0,0,0,0,1,0,1,100,100,100,0,1,0,1,1};
 int fps,selection;
 bool menu,course_active;
+unsigned map_active;
+bool fullscreen_map(void){return map_active && !versus_mode && option[WIDE];}
 int versus_mode,split_eye;
 uint32_t split_marker;
 bool fullscreen_course(void){return course_active && !versus_mode && option[WIDE];}
@@ -57,7 +59,7 @@ void settings_change(int d){
 }
 Screen screen_bounds(int i){
     if(course_active && versus_mode==1 && i)return (Screen){0};
-    if(fullscreen_course())return i?(Screen){0}:(Screen){0,0,1280,720};
+    if(fullscreen_course() || fullscreen_map())return i?(Screen){0}:(Screen){0,0,1280,720};
     i^=option[SWAP];
     int layout=option[LAYOUT];
     if(layout==2){
@@ -77,13 +79,13 @@ static const struct {const char *name; int count; int ids[9];} tabs[]={
 };
 static const char *names[]={"3D resolution","Screen layout","Screen spacing","Swap screens","Screen filtering",
     "FPS counter","FPS counter position","Automatic frame skip","Master volume","Music volume","Sound effects volume",
-    "Level widescreen","Level HUD","Use reserve item","Star Coins","Lives","Game"};
+    "Widescreen","Level HUD","Use reserve item","Star Coins","Lives","Game"};
 static const char *details[]={
-    "Internal resolution for deko3d polygons","Arrange the two DS displays outside widescreen levels",
+    "Internal resolution for deko3d polygons","Arrange the two DS displays outside widescreen play",
     "Space between stacked screens","Reverse the displays in DS layouts","Choose how the final image is scaled",
     "Show the rate of unique game frames","Choose a corner for the counter","Skip a frame when rendering falls behind",
     "All game audio","Background music and jingles","Actions, voices and menu sounds",
-    "Fill the screen in levels with a wider camera","Show the reserve item and counters in widescreen",
+    "Widen the camera in levels and on world maps","Show the reserve item and counters in widescreen",
     "Replaces the selected shortcut during levels","Include collected coins in the level HUD",
     "Include remaining lives in the level HUD","Left / Right to choose, A to restart"
 };
@@ -213,6 +215,10 @@ void settings_draw(uint32_t *pixels){
         snprintf(s,sizeof s,"%d FPS",fps);
         box(0,0,96,32,0,0x111b2bff);
         label(48,23,19,accent,s,true);
+        if(fullscreen_map() && map_active>=2){
+            box(100,0,320,32,0,0x08101dc0);
+            label(260,23,20,white,map_active==2?"Minus   World Select":"A   Choose       B   Close",true);
+        }
         return;
     }
     for(int i=0;i<1280*720;i++)surface[i]=color(0x060b16bc);
