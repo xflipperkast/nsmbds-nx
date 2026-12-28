@@ -163,35 +163,7 @@ static void label(int x,int y,int size,uint32_t c,const char *s,bool center){
 }
 #endif
 static const uint32_t white=0xf2f7ffff,muted=0x9cadbdff,accent=0x79efd1ff;
-int characters[4];
-int multiplayer_panel,multiplayer_choice,adventure_count=4,connected_pads;
-static void draw_multiplayer(void){
-    static const char *names[]={"Mario","Luigi","Waluigi","Wario"};
-    static const uint32_t colors[]={0xff655fff,0x68e88bff,0xbc93ffff,0xffd85aff};
-
-    label(640,152,42,white,"Adventure",true);
-    label(640,193,21,muted,"Shared screen   /   Mario leads the adventure",true);
-    {
-        char line[64];
-        snprintf(line,sizeof line,"<    %d players    >",adventure_count);
-        label(640,263,29,accent,line,true);
-        for(int i=0;i<4;i++){
-            int x=192+228*i;
-            bool enabled=i<adventure_count;
-            if(i==multiplayer_choice)box(x-3,301,218,168,18,accent);
-            box(x,304,212,162,16,enabled?0x223447ff:0x182535ff);
-            box(x+22,323,168,5,2,enabled?colors[characters[i]]:0x394550ff);
-            snprintf(line,sizeof line,"P%d",i+1);
-            label(x+106,369,23,enabled?white:muted,line,true);
-            label(x+106,407,29,enabled?colors[characters[i]]:muted,names[characters[i]],true);
-            label(x+106,444,18,enabled && (connected_pads>>i&1)?accent:muted,
-                  !enabled?"Inactive":(connected_pads>>i&1)?"Connected":"Waiting",true);
-        }
-        label(640,526,22,white,"Y   Next player       Up / Down   Character       X   Controller setup",true);
-    }
-    box(190,559,900,1,0,0x364459ff);
-    label(640,607,22,white,"Left / Right   Players       B   Back       A   Choose file",true);
-}
+#include "party_select.inc"
 static const char *value_text(int i,char *s){
     static const char *layouts[]={"Top large","Bottom large","Stacked","Top only","Bottom only"};
     static const char *corners[]={"Top left","Top right","Bottom left","Bottom right"};
@@ -212,6 +184,7 @@ static const char *value_text(int i,char *s){
 // Match the supplied MKDS Switch overlay's geometry, palette and tab navigation.
 void settings_draw(uint32_t *pixels){
     surface=pixels;
+    if(menu && party_select.mode){draw_multiplayer();return;}
     if(!menu){
         char s[32];
         snprintf(s,sizeof s,"%d FPS",fps);
@@ -227,7 +200,6 @@ void settings_draw(uint32_t *pixels){
     box(124,77,1032,580,25,0x090d18da);
     box(128,69,1024,578,24,0x35485fff);
     box(129,70,1022,576,23,0x111b2bff);
-    if(multiplayer_panel){draw_multiplayer();return;}
     label(163,138,42,white,"Settings",false);
     box(162,162,956,1,0,0x364459ff);
     box(392,187,1,381,0,0x364459ff);

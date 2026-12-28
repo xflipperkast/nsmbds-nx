@@ -67,8 +67,9 @@ u32 nx_dead,nx_held,nx_boss,nx_leader;
 extern int gLivesRemaining[];
 void *nx_players[4];
 u32 nx_roster[4]={0,1,2,3},nx_dying[4],nx_mode_step;
+extern const uint16_t nx_faces[];
 unsigned nx_mode(unsigned unused){
-    unsigned n=host(13,(u32)nx_roster,0,0);
+    unsigned n=host(13,(u32)nx_roster,(u32)nx_faces,0);
     if(n>=2 && n<=4){
         nx_party=n;
         nx_dead=nx_held=nx_leader=0;
@@ -110,7 +111,7 @@ void nx_title(unsigned addr){
     for(int y=0;y<16;y++)for(int x=0;x<144;x+=2)
         dst[(y/8)*1024+(x/8)*32+y%8*4+x%8/2]=px[y][x]|(px[y][x+1]<<4);
 }
-int nx_pair(void){return host(10,0,0,0);}
+int nx_pair(void){return host(10,(u32)nx_faces,0,0);}
 void nx_marker(int x,int y){host(12,(u32)x,(u32)y,0);}
 extern int gCurrentSlot,gLinkSessionKind;
 int nx_search(u32 lan,u32 luigi,u32 cancel){
@@ -137,7 +138,7 @@ void nx_frame(void){
         host(9,0,0,1);
     }
     if(dirty && !nx_custom && host(3,(u32)save,sizeof save,0))dirty=0;
-    scroll[2]=nx_course && nx_match==1?(u32)nx_split_tiles:0;
+    scroll[2]=nx_course && (nx_match==1 || nx_party)?(u32)nx_split_tiles:0;
     scroll[3]=nx_course && nx_wide?(u32)nx_sprite_x:0;
     scroll[4]=nx_course && (u32)gCurrentSlot<2 && nx_castle_bg[gCurrentSlot];
     scroll[5]=nx_course && nx_party?nx_party<<24|nx_lives[1]|nx_lives[2]<<8|nx_lives[3]<<16|

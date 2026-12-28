@@ -11,6 +11,7 @@ sdmc:/switch/NSMBDS_NX/
     NSMBDS_NX.nro
     nsmb.nds
     Editor.nxa
+    Party.nxa
 ```
 
 Use your own unmodified USA / Australia A2DE dump. The NRO verifies the 32 MiB ROM on every launch and reads the game assets from it. The ROM stays separate. Keep a backup of any existing saves before testing.
@@ -121,9 +122,20 @@ The [Newer comparison guide](port/README.md#newer-gameplay-comparison) covers au
 
 ## Adventure
 
-Choose **Multiplayer Ã¢â€ â€™ Adventure**. Use **X** for Switch controller setup and **Left / Right** to choose two, three or four players. **A** opens the normal file menu. Each active player spawns in the course even if their controller is still waiting to connect.
+Choose **Multiplayer > Adventure**. The Switch controller setup opens automatically. Connect two to four controllers. Press L + R on a full controller or SL + SR on each sideways Joy-Con. The character screen shows one card per player.
 
-P1 is Mario and controls the world map and file progression. Press **Y** to select a guest slot, then **Up / Down** to choose Luigi, Waluigi or Wario. Choosing a character already in play swaps the two guests. The shared camera starts widening at half a screen of horizontal or vertical separation and can show up to 1.375Ãƒâ€” the normal span. Players can push each other sideways. Bouncing off teammates works only when both players are out of the water. The screen edges keep the group together.
+On Switch firmware 22.1.0, if the overlay loader is running or its status is unavailable, both local modes show pairing instructions. Use **HOME > Controllers > Change Grip/Order**, return to the game and press **A** on controller 1.
+
+- Each player presses **Left / Right** to choose Mario, Luigi, Waluigi or Wario. Choosing another player's unconfirmed character swaps their choices.
+- **A** marks your choice ready. **B** releases it. A disconnected controller loses its ready status.
+- P1 can press **X** to pair controllers again or **B** while unconfirmed to go back. After everyone is ready, P1 presses **A** or **Plus** to choose a file.
+- P1 controls the map and campaign save. The selected character leads on the world map, with teammates following the same path in single file. At a stop, P2 stands behind P1 in a two-player game. Larger groups gather around the node. The lives portrait follows P1. Story scenes keep their original characters.
+
+For local builds, run `bash port/party_art.sh` after `bash port/test.sh`. This renders the four character models to `build/NSMBDS_NX/Party.nxa`. Keep the file beside the NRO. Without it, player cards display the local HUD icons.
+
+The shared camera tracks the active group horizontally and vertically. It widens to show up to 2.5 times the normal span as players separate, holds briefly, then eases back in. Sound effects follow the shared view. Bosses and scripted sections retain their own framing. If the moving screen edge traps a player against a wall, that player loses a life.
+
+Players can push each other sideways and bounce off teammates when both are out of the water. Direct contact does no damage. Mega players pass through teammates, and the Mega music lasts until the last Mega player shrinks. A kicked or thrown Koopa shell can still hurt a teammate.
 
 Press **Up** at the same door to follow a teammate. The group moves on when everyone alive is inside, or after five seconds. Regular pipes keep the five-second follow timer. The first flagpole grab or Mega Mushroom pole destruction starts a five-second countdown to the world map.
 
@@ -135,9 +147,9 @@ This mode is experimental. Use a new file for testing. Power-ups, exits, bosses 
 
 ## Mario vs Luigi
 
-Choose **Multiplayer Ã¢â€ â€™ Mario vs. Luigi** on the title screen. The port uses the original two menu blocks, character selector, rules and courses.
+Choose **Multiplayer > Mario vs. Luigi** on the title screen.
 
-- **Single Switch Ã¢â‚¬â€œ Split Screen** opens the Switch controller setup. Pair two controllers with L + R or use SL + SR on each sideways Joy-Con. Player 1 chooses the character and rules. Player 1 is on top and player 2 is below. Each half shows the original stars and lives for both characters, the current player's coin count, the map and the reserve item. The default is three lives. Choosing Endless hides the life icons as in the original game.
+- **Single Switch / Split Screen** opens the Switch controller setup for exactly two players. Select Mario and Luigi using the same card controls as Adventure. Once both are ready, P1 presses **A** or **Plus** to continue to the rules. Player 1 is on top and player 2 is below. Each half shows the original stars and lives for both characters, the current player's coin count, the map and the reserve item. The default is three lives. Choosing Endless hides the life icons as in the original game.
 - The game updates both players every tick and alternates cameras, so at 60 FPS each view refreshes 30 times per second. Each 1280Ãƒâ€”360 half shows a 568Ãƒâ€”160 view of the course. The top 32 DS rows supply the HUD, so players can briefly leave the view when jumping from high platforms. Split screen caps the 3D scale at 5Ãƒâ€”. Solo settings are unchanged.
 - **Switch to Switch Ã¢â‚¬â€œ LAN** requires the same build and a local ROM on each Switch. Connect both to the same trusted LAN with peer communication enabled. Select Mario on the host and Luigi on the other Switch. Mario chooses the rules. Discovery uses UDP broadcast and gameplay uses TCP, both on port 37219. B cancels a search. Settings and touch are disabled during LAN play. A dropped connection restarts the game.
 

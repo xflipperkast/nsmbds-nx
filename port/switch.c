@@ -239,57 +239,89 @@ static u32 ds_buttons(u64 b){
     for(int i=0;i<12;i++)if(b&mask[i])keys|=1u<<i;
     return keys;
 }
-static u32 multiplayer(u32 *order){
-    u32 result=0;
-    multiplayer_choice=1;
-    multiplayer_panel=2;
-    for(int i=0;i<4;i++)characters[i]=i;
-    menu=true;
-    u64 prev=held_buttons(&pad);
+static bool controller_applet_available(void){
+    // Match the MKDS workaround for HID resource exhaustion on 22.1.0.
+    if(hosversionGet()!=MAKEHOSVERSION(22,1,0))return true;
+    if(R_FAILED(pmdmntInitialize()))return false;
+    u64 pid;
+    Result rc=pmdmntGetProcessId(&pid,0x420000000007e51aULL);
+    pmdmntExit();
+    return rc==MAKERESULT(15,1);
+}
+static int home_pairing(int max){
+    PartySelect previous=party_select;
+    party_select=(PartySelect){.mode=PARTY_PAIRING,.count=max};
+    int result=0;
+    unsigned prev=ds_buttons(held_buttons(&pad));
     while(last_pixels){
         if(!appletMainLoop())longjmp(quit,1);
-        connected_pads=0;
-        for(int i=0;i<4;i++){
+        int n=0;
+        for(int i=0;i<max;i++){
             padUpdate(party_pads[i]);
-            if(padIsConnected(party_pads[i]))connected_pads|=1<<i;
+            if(n==i && padIsNpadActive(party_pads[i],HidNpadIdType_No1+i))n++;
         }
-        u64 held=held_buttons(&pad),down=held&~prev;
-        prev=held;
+        party_select.connected=n;
+        unsigned now=ds_buttons(held_buttons(&pad)),down=now&~prev;
+        prev=now;
+        if(down&2)break;
+        if(n>=2 && (down&1)){result=n;break;}
         display_frame(last_pixels);
-        if(down&HidNpadButton_B)break;
-        if(ds_buttons(down)&0xc0){
-            int i=multiplayer_choice;
-            int next=1+(characters[i]-1+((ds_buttons(down)&128)?1:2))%3;
-            for(int j=1;j<4;j++)if(characters[j]==next){
-                characters[j]=characters[i];
-                characters[i]=next;
-                break;
-            }
-        }else if(down&HidNpadButton_Y){
-            multiplayer_choice=multiplayer_choice%(adventure_count-1)+1;
-        }else{
-            if(ds_buttons(down)&32)adventure_count=adventure_count==2?4:adventure_count-1;
-            if(ds_buttons(down)&16)adventure_count=adventure_count==4?2:adventure_count+1;
-            if(down&HidNpadButton_X){
-                HidLaControllerSupportArg arg;
-                HidLaControllerSupportResultInfo info={0};
-                hidLaCreateControllerSupportArg(&arg);
-                arg.hdr.player_count_min=1;
-                arg.hdr.player_count_max=4;
-                arg.hdr.enable_single_mode=false;
-                if(R_SUCCEEDED(hidLaShowControllerSupport(&info,&arg)) && info.player_count>=2)
-                    adventure_count=info.player_count;
-                padUpdate(&pad);
-                prev=held_buttons(&pad);
-            }else if(down&HidNpadButton_A){
-                for(int i=0;i<4;i++)order[i]=characters[i];
-                result=adventure_count;break;
-            }
-            if(multiplayer_choice>=adventure_count)multiplayer_choice=1;
+    }
+    party_select=previous;
+    return result;
+}
+static int pair_local(int mode){
+    HidLaControllerSupportArg arg;
+    HidLaControllerSupportResultInfo info={0};
+    hidLaCreateControllerSupportArg(&arg);
+    int max=mode==PARTY_ADVENTURE?4:2;
+    if(!controller_applet_available())return home_pairing(max);
+    arg.hdr.player_count_min=2;
+    arg.hdr.player_count_max=max;
+    arg.hdr.enable_single_mode=false;
+    Result rc=hidLaShowControllerSupport(&info,&arg);
+    trace("Controller setup",rc);
+    for(int i=0;i<4;i++)padUpdate(party_pads[i]);
+    return R_SUCCEEDED(rc) && info.player_count>=2 && info.player_count<=max?info.player_count:0;
+}
+static u32 multiplayer(int mode,u32 *order,const uint16_t *faces){
+    u32 result=0;
+    menu=true;
+    int count=pair_local(mode);
+    if(count)party_open(mode,count,faces);
+    unsigned prev[4]={0};
+    bool sync=true;
+    while(count && last_pixels){
+        if(!appletMainLoop())longjmp(quit,1);
+        unsigned connected=0,down[4]={0};
+        for(int i=0;i<count;i++){
+            PadState *player=party_pads[i];
+            padUpdate(player);
+            if(padIsConnected(player))connected|=1u<<i;
+            unsigned now=ds_buttons(held_buttons(player));
+            if(!sync && (party_select.connected&(1u<<i)))down[i]=now&~prev[i];
+            prev[i]=now;
+        }
+        sync=false;
+        // A remaining controller can recover pairing if P1 disconnects.
+        if(!(connected&1))for(int i=1;i<count;i++)down[0]|=down[i]&1024;
+        if(down[0]&1024){
+            int n=pair_local(mode);
+            if(n){count=n;party_open(mode,n,faces);}
+            sync=true;
+            continue;
+        }
+        int action=party_step(down,connected);
+        display_frame(last_pixels);
+        if(action<0)break;
+        if(action>0){
+            if(order)for(int i=0;i<4;i++)order[i]=party_select.who[i];
+            result=mode==PARTY_ADVENTURE?count:party_select.who[0]+1;
+            break;
         }
     }
     menu=false;
-    multiplayer_panel=0;
+    party_select.mode=0;
     blocked=held_buttons(&pad);
     timing.last=0;
     return result;
@@ -506,7 +538,7 @@ static u32 service(u32 event,u32 a,u32 b,u32 c){
         return ok;
     }
     case 19:checkpoint_x=a;checkpoint_y=b;return 0;
-    case 13:return multiplayer(p);
+    case 13:return multiplayer(PARTY_ADVENTURE,p,(const uint16_t*)(uintptr_t)b);
     case 15:
         for(unsigned i=1;i<b && i<4;i++){
             padUpdate(party_pads[i]);
@@ -553,21 +585,7 @@ static u32 service(u32 event,u32 a,u32 b,u32 c){
         if(versus_mode==1 && course_active)split_eye^=1;
         else split_eye=0;
         return keys | (wide_course<<16) | (split_eye<<17);
-    case 10:{
-        HidLaControllerSupportArg arg;
-        HidLaControllerSupportResultInfo result={0};
-        hidLaCreateControllerSupportArg(&arg);
-        arg.hdr.player_count_min=1;
-        arg.hdr.player_count_max=2;
-        arg.hdr.enable_single_mode=false;
-        Result rc=hidLaShowControllerSupport(&result,&arg);
-        trace("Controller setup",R_FAILED(rc)?rc:result.player_count);
-        padUpdate(&pad);
-        padUpdate(&second);
-        blocked=held_buttons(&pad);
-        timing.last=0;
-        return R_SUCCEEDED(rc) && result.player_count>0;
-    }
+    case 10:return multiplayer(PARTY_VERSUS,NULL,p);
     case 12:split_marker=a<SPLIT_WIDTH && b<192?a|(b<<16):0;break;
     case 9:{
         if(c){end_match();return -1;}
@@ -673,7 +691,7 @@ int main(int argc,char **argv){
     if(error[0]){
         trace(error,0);
         consoleInit(NULL);
-        printf("\n  NSMBDS_NX   /   0.1.44\n\n  %s\n\n  Press + to exit.\n",error);
+        printf("\n  NSMBDS_NX   /   0.1.48\n\n  %s\n\n  Press + to exit.\n",error);
         while(appletMainLoop()){padUpdate(&pad);if(padGetButtonsDown(&pad)&HidNpadButton_Plus)break;consoleUpdate(NULL);}
         consoleExit(NULL);
     }

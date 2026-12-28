@@ -25,6 +25,7 @@ static unsigned paired,course_frames,last_course_tick,visible_ticks,hidden_ticks
 static unsigned startup,arena;
 static unsigned sprite_edges;
 static unsigned adventure;
+unsigned nx_portraits;
 static int newer_test;
 static int newer_replay;
 int nx_tower_test,nx_boss_hit;
@@ -189,7 +190,12 @@ static void check_wide_sprites(void){
         if(upload[0x2620/4])_Exit(138);
     }
     upload_layers(f,upload,&bounds,true);
-    if(upload[0x2620/4]!=f->border || f->border>43)_Exit(131);
+    if(upload[0x2620/4]!=f->border || f->border>(adventure?170:43))_Exit(131);
+    if(adventure && split_tiles){
+        unsigned offset=upload[0x2610/4];
+        if(!offset || offset>LAYER_BYTES-2*SPLIT_TILES ||
+           memcmp((unsigned char*)upload+offset,split_tiles,2*SPLIT_TILES))_Exit(192);
+    }
     if(f->border && (batch.width!=342 || bounds.left[0] || bounds.right[0]!=342))_Exit(132);
     if(!vs_test && !mini && !nx_tower_test && !liquid_test && !cave_test && !secret_test && !swim_test && !getenv("NX_EDIT_TEST") && frames==2820){
         if(!upload[0x2614/4])_Exit(35);
@@ -269,7 +275,13 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
     }
     if(event==17){fprintf(stderr,"custom exit %u\n",frames);_Exit(getenv("NX_EDIT_CLEAR") && frames>1400?0:155);}
     if(event==13){
-        if(adventure==2){((unsigned*)a)[1]=3;((unsigned*)a)[3]=1;}
+        nx_portraits=getenv("NX_PORTRAITS")!=NULL;
+        if(adventure==2 && getenv("NX_LUIGI_FIRST")){
+            unsigned pair[]={1,3,2,0};
+            memcpy((void*)a,pair,sizeof pair);
+        }else if(adventure && getenv("NX_REVERSE_ROSTER")){
+            for(unsigned i=0;i<4;i++)((unsigned*)a)[i]=3-i;
+        }else if(adventure==2){((unsigned*)a)[1]=3;((unsigned*)a)[3]=1;}
         return adventure?adventure:1;
     }
     if(event==15){
@@ -286,9 +298,9 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
             }
         }
     }
-    if(event==10)return 1;
+    if(event==10)return getenv("NX_LUIGI_FIRST")?2:1;
     if(event==9){
-        if(c || !vs_test || a!=(vs_test!=1) || b!=(vs_test==3))_Exit(20);
+        if(c || !vs_test || a!=(vs_test!=1) || b!=(vs_test==3 || (vs_test==1 && getenv("NX_LUIGI_FIRST"))))_Exit(20);
         int result=a?versus_search(b):1;
         if(result<0)_Exit(21);
         if(result)paired=frames;
@@ -346,6 +358,59 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
                 signal_frames=0;
             }
             unsigned *pixels=video_frame();
+            if(adventure==2 && frames>=3300 && getenv("NX_SPREAD_CAPTURE")){
+                static Gx3dFrame scene;
+                static unsigned above[192][342],below[192][342],plane[192][256];
+                gpu2d_render_part(video_snapshot(),true,GPU2D_KEEP_ALL,*above,*below,43);
+                for(int half=0;half<2;half++){
+                    scene=*gx3d_displayed();
+                    scene.clear_color=0;
+                    for(unsigned j=0;j<scene.vertex_count;j++){
+                        GxVertex *v=scene.vertices+j;
+                        v->x+=(long long)v->w*(half?-43:43)/128;
+                    }
+                    soft3d_render_rows(&scene,*plane,0,192);
+                    for(int y=0;y<192;y++)for(int x=171*half;x<171*(half+1);x++){
+                        unsigned c=plane[y][x-half*86];
+                        if(!(above[y][x]>>24))above[y][x]=c>>24?c:below[y][x];
+                    }
+                }
+                char path[64];sprintf(path,"spread%u.rgba",frames);
+                FILE *out=fopen(path,"wb");
+                if(!out || fwrite(above,sizeof above,1,out)!=1 || fclose(out))_Exit(189);
+            }
+            if(adventure && frames==limit && getenv("NX_PORTRAITS")){
+                static Gx3dFrame scene;
+                static uint32_t portrait[192][256];
+                for(int seat=1;seat<=4;seat++){
+                    scene=*gx3d_displayed();
+                    scene.clear_color=0;
+                    float l=1,r=-1,t=-1,bottom=1;
+                    for(unsigned i=0;i<scene.polygon_count;i++){
+                        GxPolygon *p=scene.polygons+i;
+                        if(p->obj!=seat)p->hidden=1;
+                        if(p->hidden)continue;
+                        for(int k=0;k<p->count;k++){
+                            GxVertex *v=scene.vertices+p->first+k;
+                            float x=(float)v->x/v->w,y=(float)v->y/v->w;
+                            if(x<l)l=x;
+                            if(x>r)r=x;
+                            if(y>t)t=y;
+                            if(y<bottom)bottom=y;
+                        }
+                    }
+                    if(t<=bottom || r<=l)_Exit(175);
+                    float scale=1.86f/(t-bottom);
+                    for(unsigned j=0;j<scene.vertex_count;j++){
+                        GxVertex *v=scene.vertices+j;
+                        v->x=(v->x-v->w*(l+r)*0.5f)*scale;
+                        v->y=(v->y-v->w*(t+bottom)*0.5f)*scale;
+                    }
+                    soft3d_render_rows(&scene,&portrait[0][0],0,192);
+                    if(fwrite(portrait,sizeof portrait,1,stdout)!=1)exit(176);
+                }
+                exit(0);
+            }
             if(edit_test && getenv("NX_EDIT_ART") && frames==limit){
                 static unsigned plane[256*192],obj[256*192];
                 const FrameSnapshot *f=video_snapshot();
@@ -551,7 +616,34 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
             if(frames<limit)return (wide_course<<16)|(frames>(door_test==1?3180:3260)?64:0);
             if(gCurrentFlatItemIndex!=15)_Exit(137);
         }
-        if(!door_test && adventure && frames>=3430 && frames<=4100 && limit>=4100){
+        if(adventure==2 && frames>=3300 && getenv("NX_CAMERA_TEST")){
+            extern int nx_camera_probe(unsigned);
+            int failure=nx_camera_probe(frames-3300);
+            if(failure)_Exit(failure);
+        }
+        if(adventure==2 && frames>=3300 && getenv("NX_SPREAD_TEST")){
+            extern int nx_spread_probe(unsigned,int);
+            int failure=nx_spread_probe(frames-3300,getenv("NX_SPREAD_TEST")[0]=='y');
+            if(failure)_Exit(failure);
+            extern int gViewLeft[],gViewTop[],nx_pan[],gViewWidth[];
+            int x=(gViewLeft[0]+nx_pan[0])>>12,y=gViewTop[0]>>12;
+            int dx=((x-(IO32(0x28)>>8)+512)&1023)-512;
+            int dy=((y-(IO32(0x2c)>>8)+256)&511)-256;
+            if(!split_tiles || abs(dx)>1 || abs(dy)>1){
+                fprintf(stderr,"camera terrain drift frame %u at %d,%d delta %d,%d scale %d\n",
+                        frames,x,y,dx,dy,gViewWidth[0]/256);
+                _Exit(191);
+            }
+        }
+        if(adventure==4 && frames>=3430 && getenv("NX_STOMP_TEST")){
+            extern int nx_stomp_probe(unsigned,unsigned);
+            int failure=nx_stomp_probe(frames-3430,atoi(getenv("NX_STOMP_TEST"))-1);
+            if(failure)_Exit(failure);
+        }else if(adventure==4 && frames>=3430 && getenv("NX_MEGA_TEST")){
+            extern int nx_mega_probe(unsigned,unsigned);
+            int failure=nx_mega_probe(frames-3430,atoi(getenv("NX_MEGA_TEST"))-1);
+            if(failure)_Exit(failure);
+        }else if(!door_test && adventure && frames>=3430 && frames<=4100 && limit>=4100){
             int failure=nx_party_probe(frames-300);
             if(failure)_Exit(failure);
         }
@@ -853,7 +945,7 @@ int main(int argc,char**argv){
     mini=argc>3 && !strcmp(argv[3],"mini");
     if(argc>4 && !strcmp(argv[3],"adventure")){
         adventure=atoi(argv[4]);
-        if(adventure<2 || adventure>4 || limit<3500)return 40;
+        if(adventure<2 || adventure>4 || (limit<3500 && !getenv("NX_PORTRAITS")))return 40;
     }
     if(argc>3)vs_test=!strcmp(argv[3],"split")?1:!strcmp(argv[3],"host")?2:!strcmp(argv[3],"join")?3:0;
     if(vs_test==1 && getenv("NSMB_TEST_ARENA")){

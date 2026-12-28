@@ -22,7 +22,39 @@ static struct PartyPassage {
     unsigned inside;
 } passage;
 static unsigned finish_ticks;
-static int party_scale=4096;
+struct PartyCamera {
+    // At 2.5x the 16:9 view spans 855x480 pixels. Leave space in the
+    // 1024x512 ring for alignment and one extra row of terrain.
+    enum { maxScale=10240 };
+    int scale,hold,centerX,centerY;
+    bool active;
+    static int follow(int current,int target,int zone){
+        int delta=target-current;
+        int d=party_abs(delta)-zone*4096;
+        if(d<=0)return current;
+        int step=party_clamp((d+5)/6,0,6*4096);
+        return current+(delta<0?-step:step);
+    }
+    void frame(int left,int right,int top,int bottom,int width,int x,int y,unsigned count){
+        // Frame the extremes with breathing room on both sides. A taller
+        // separation needs additional clearance for jumps and landing.
+        int dx=(right-left+width*2048)/width;
+        int dy=(bottom-top+96*4096)/192;
+        int target=party_clamp(dx>dy?dx:dy,4096,maxScale);
+        target=(target+8)&~15;
+        if(target>=scale)hold=20;
+        else if(hold){--hold;target=scale;}
+        int delta=target-scale;
+        if(party_abs(delta)>16)delta/=5;
+        scale+=party_clamp(delta,-32,96);
+        scale=(scale+8)&~15; // BG affine coefficients use 8.8 fixed point.
+        if(party_abs(target-scale)<48)scale=(target+8)&~15;
+        active=count>1 || scale>4096;
+        centerX=follow(x,left+(right-left)/2,dx>4096?4:12);
+        centerY=follow(y,top+(bottom-top)/2-12*4096,dy>4096?8:24);
+    }
+};
+static PartyCamera camera={4096};
 static void party_lead(unsigned index){
     nx_leader=index;
     gObjectBySlot[0]=party_player(index);
@@ -70,7 +102,7 @@ extern "C" void nx_finish_tick(){
 extern "C" void nx_party_end(unsigned flags){
     passage={};
     finish_ticks=0;
-    party_scale=4096;
+    camera={4096};
     nx_boss=0;
     if(!nx_party)return;
     if(flags&1){
@@ -150,62 +182,223 @@ static bool party_rejoin(SlotPlayer *player,unsigned index,bool down){
     player->TryForceJumpWithSpeed(0x3000);
     return true;
 }
-extern "C" int nx_party_focus(int focus,int *scale){
-    if(!nx_party || !playing(nx_leader) || passage.ready || finish_ticks)return focus;
-    int left=focus,right=focus;
-    int bottom=party_player(nx_leader)->mPos.y,top=bottom;
+// Shared camera targets are in world coordinates, with positive Y down.
+extern "C" int nx_camera_center(int *x,int *y){
+    if(!camera.active)return 0;
+    *x=camera.centerX;
+    *y=camera.centerY;
+    return 1;
+}
+extern int gViewHeight[2],gViewLeftBeforeShake[2],gViewTopBeforeShake[2];
+extern "C" void nx_party_focus(int *scale,int allowed){
+    camera.active=false;
+    if(!allowed || !nx_party || !playing(nx_leader) || passage.owner || finish_ticks ||
+       nx_boss || *scale<4096 || *scale>PartyCamera::maxScale || !gViewWidth[0])return;
+    int left=party_player(nx_leader)->mPos.x,right=left;
+    int bottom=-party_player(nx_leader)->mPos.y,top=bottom;
+    unsigned count=0;
     for(unsigned i=0;i<nx_party;i++)if(playing(i)){
-        int x=party_player(i)->mPos.x;
+        SlotPlayer *p=party_player(i);
+        int x=p->mPos.x,y=-p->mPos.y;
         if(x<left)left=x;
         if(x>right)right=x;
-        int y=party_player(i)->mPos.y;
-        if(y<bottom)bottom=y;
-        if(y>top)top=y;
+        if(y<top)top=y;
+        if(y>bottom)bottom=y;
+        ++count;
     }
-    int width=256+2*(int)nx_margin;
-    // Pull back from half a screen of separation. A 1.375x view
-    // leaves a tile of padding on both sides of the 512px BG2 buffer.
-    int dx=(right-left)/width,dy=(top-bottom)/192;
-    int target=party_clamp(4096+(dx>dy?dx:dy)-2048,4096,5632);
-    // The original zoom controller can reset gZoom between frames.
-    // Keep the group's smoothing independent of those writes.
-    if(*scale>=4096 && *scale<=5632){
-        party_scale+=party_clamp(target-party_scale,-32,64);
-        *scale=party_scale;
-    }
-    int radius=width*(*scale)/2-36*4096;
-    if(right-left<=radius*2)return party_clamp(focus,right-radius,left+radius);
-    return left+(right-left)/2;
+    camera.frame(left,right,top,bottom,256+2*(int)nx_margin,
+                 gViewLeftBeforeShake[0]+gViewWidth[0]/2,
+                 gViewTopBeforeShake[0]+gViewHeight[0]/2,count);
+    *scale=camera.scale;
 }
 
+// Forced camera motion must not tunnel through terrain. Resolve each pixel
+// against the same side contacts as a normal player push, including platforms.
+static bool party_push(SlotPlayer *player,int target){
+    int dir=target>player->mPos.x?1:-1;
+    while(player->mPos.x!=target){
+        int x=player->mPos.x;
+        int step=party_clamp(target-x,-4096,4096);
+        if(!player->TryAddPosX(step) || (player->mPos.x-x)*dir<=0)return false;
+        if((player->mPos.x-target)*dir>=0)return true;
+    }
+    return true;
+}
 static void party_contacts(SlotPlayer *player,unsigned index){
     if(!playing(index) || player->mPaused || player->mKind==SLOT_PLAYER_KIND_DEATH ||
        (player->mActionFlags&(PLAYER_FLAG_HIDDEN|PLAYER_FLAG_DRIVEN_POS_X_AND_ANGLE)))return;
-    // Pin the character to the moving edge, retaining vertical physics.
-    if(gViewWidth[0]>0){
-        int pad=(int)nx_margin*gZoom[0]-9*4096;
+    if(gViewWidth[0]>0 && !passage.owner && !finish_ticks && !nx_boss &&
+       (camera.active || gPathScrollNextPointIndex[0]>=2)){
+        int pad=(int)nx_margin*(gViewWidth[0]>>8)-9*4096;
         extern int nx_pan[2];
-        int lo=gViewLeft[0]+nx_pan[0]-pad,hi=gViewLeft[0]+nx_pan[0]+gViewWidth[0]+pad;
-        if(player->mPos.x<lo || player->mPos.x>hi){
-            int x=party_clamp(player->mPos.x,lo,hi);
-            if((x>player->mPos.x)==(player->mMoveSpeed<0))player->mMoveSpeed=0;
-            player->mPos.x=x;
+        int left=gViewLeftBeforeShake[0]+nx_pan[0];
+        int target=party_clamp(player->mPos.x,left-pad,left+gViewWidth[0]+pad);
+        if(player->mPos.x!=target){
+            if((target>player->mPos.x)==(player->mMoveSpeed<0))player->mMoveSpeed=0;
+            if(!party_push(player,target) && party_recover(player,true))return;
         }
     }
     player->ClampPosXToBounds();
 }
 #ifndef __aarch64__
+#include "sequence_archive_slot_control.h"
+// Drop the chosen player onto a real Goomba. The other three stay grounded.
+extern "C" int nx_stomp_probe(unsigned tick,unsigned member){
+    if(member>=nx_party || !member)return 192;
+    SlotPlayer *p=party_player(member);
+    if(!tick){
+        Vector pos=p->mPos;
+        pos.x=180*4096;
+        if(!CreateObjectByKind(148,0,&pos))return 192;
+        p->mPos=pos;
+        p->mPos.y+=18*4096;
+        p->mVelocity.y=-0x2000;
+    }
+    if(tick==5){
+        for(unsigned i=0;i<nx_party;i++){
+            SlotPlayer *v=party_player(i);
+            nx_log("stomp velocity",v->mVelocity.y);
+            if((v->mVelocity.y>0)!=(i==member))return 193;
+        }
+    }
+    // Throw at the leader and also check a guest-to-guest hit.
+    unsigned target=member==3?1:0;
+    if(tick==60){
+        int x=52;
+        for(unsigned i=0;i<nx_party;i++)if(i!=member && i!=target){
+            party_player(i)->mPos.x=x*4096;
+            x+=16;
+        }
+        party_player(target)->mPos.x=92*4096;
+        p->mPos.x=128*4096;
+        p->mFacing=1;
+        p->mDownBits=0x802; // Hold Run for pickup, then let normal input release it.
+        Vector pos=p->mPos;
+        auto *shell=CreateObjectByKind(149,0x10,&pos);
+        if(!shell || !shell->TryStartBeingCarriedBy(p) || nx_dead)return 194;
+    }
+    if(tick==63 && (!p->mLinkedObject || party_abs(p->mLinkedObject->mPos.x-p->mPos.x)>24*4096))return 204;
+    if(tick==77 && nx_dead)return 205;
+    if(tick==90 && nx_dead!=(1u<<target))return 195;
+    return 0;
+}
+extern "C" int nx_mega_probe(unsigned tick,unsigned member){
+    if(member>=nx_party)return 196;
+    SlotPlayer *p=party_player(member);
+    if(!tick){
+        for(unsigned i=0;i<nx_party;i++)party_player(i)->mPos.x=(48+i*40)*4096;
+        if(!p->TryRequestAllowedPower(SLOT_PLAYER_STATE_POWER_GIANT))return 196;
+    }
+    if(tick==120){
+        nx_log("mega timer",GetColorTimer(0));
+        if(p->mPower!=SLOT_PLAYER_STATE_POWER_GIANT || gCurrentSeqId!=3)return 197;
+        for(unsigned i=0;i<nx_party;i++)if(i!=member){
+            SlotPlayer *other=party_player(i);
+            other->mPos=p->mPos;
+            other->mPos.x+=12*4096;
+        }
+    }
+    if(tick==125){
+        if(nx_dead)return 198;
+        for(unsigned i=0;i<nx_party;i++)if(i!=member){
+            party_player(i)->mPos.x=(48+i*40)*4096;
+            party_player(i)->SwitchPowerAtOnce(1);
+        }
+    }
+    if(tick==600 && (p->mPower!=SLOT_PLAYER_STATE_POWER_GIANT || gCurrentSeqId!=3))return 199;
+    // Overlap two pickups in the P1 case. Only the last expiry ends the music.
+    if(!member && tick==300 && !party_player(1)->TryRequestAllowedPower(SLOT_PLAYER_STATE_POWER_GIANT))return 206;
+    if(!member && tick==1080 && (p->mPower!=1 ||
+       party_player(1)->mPower!=SLOT_PLAYER_STATE_POWER_GIANT || gCurrentSeqId!=3))return 207;
+    if(tick==(member?1080:1380)){
+        nx_log("after mega sequence",gCurrentSeqId);
+        if(p->mPower!=1 || GetColorTimer(0) || gCurrentSeqId==3 ||
+           gCurrentSeqId!=gRememberedSeqId || IsCurrentSeqSlotEmpty())return 200;
+    }
+    return 0;
+}
+extern "C" int nx_spread_probe(unsigned tick,int vertical){
+    SlotPlayer *p=party_player(0),*q=party_player(1);
+    if(!p || !q || nx_dead)return 186;
+    int scale=gViewWidth[0]/256;
+    if(!(tick%30))nx_log("spread scale",scale);
+    if(tick==210 && scale!=PartyCamera::maxScale)return 187;
+    if(tick==210 && !vertical){
+        // Check the volume actually handed to the sequence player at both edges.
+        for(unsigned i=0;i<2;i++){
+            SlotPlayer *v=party_player(i);
+            if(!StartSoundId(0x6e,&v->mPos))return 201;
+            auto *slot=FindPlayingSeqArcSlot(gSoundSeqArcTable[0x6e][0],gSoundSeqArcTable[0x6e][1]);
+            if(!slot)return 202;
+            nx_log("spread volume",slot->mUnk_00.mPlayer->mExtVolume);
+            if(!slot->mUnk_00.mPlayer->mExtVolume)return 203;
+        }
+    }
+    if(tick>=190 && tick<=220){
+        extern int nx_pan[2];
+        int left=gViewLeft[0]+nx_pan[0]-(int)nx_margin*scale;
+        int right=left+(256+2*(int)nx_margin)*scale;
+        if(p->mPos.x<left || q->mPos.x>=right ||
+           -q->mPos.y<gViewTop[0] || -p->mPos.y>=gViewTop[0]+gViewHeight[0])return 190;
+    }
+    if(tick==520 && scale!=4096)return 188;
+    int distance=party_clamp(tick<220?(int)tick:440-(int)tick,0,180);
+    for(unsigned i=0;i<2;i++){
+        SlotPlayer *v=party_player(i);
+        v->mInvulnerableTimer=180;
+        v->mPos.x=(84+i*(32+(vertical?0:4*distance)))*4096;
+        v->mPos.y=(vertical?-464+(int)i*(distance*13/6):-352)*4096;
+        v->mVelocity.x=v->mVelocity.y=v->mMoveSpeed=0;
+    }
+    return 0;
+}
+extern "C" int nx_camera_probe(unsigned tick){
+    SlotPlayer *p=party_player(0),*q=party_player(1);
+    if(!p || !q || nx_dead)return 180;
+    static int initialY,prevY,prevScale;
+    int cy=gViewTop[0]+gViewHeight[0]/2;
+    if(!tick)initialY=cy;
+    int scale=gViewHeight[0]/192;
+    if(!(tick%10)){nx_log("party zoom",scale);nx_log("party center",cy);}
+    if(tick && (party_abs(cy-prevY)>9*4096 || party_abs(scale-prevScale)>96))return 181;
+    if(tick==60 && (scale<5400 || cy>=initialY-12*4096))return 182;
+    if(tick>=165 && (scale!=4096 || party_abs(cy-prevY)>4096))return 183;
+    prevY=cy;
+    prevScale=scale;
+    q->mVelocity.y=0;
+    q->mPos.y=p->mPos.y+(tick<65?180*4096:0);
+    if(tick==200){
+        // Find a real wall above the ground in the first course. Force the
+        // trailing player against it and check the other player keeps a life.
+        int wall=128;
+        while(wall<1024 && !IsSolidOrInsideAnyBounds(wall*4096,p->mPos.y+6*4096))wall+=16;
+        if(wall==1024)return 184;
+        nx_log("party wall",wall);
+        q->mPos.x=(wall-12)*4096;
+        q->mContactFlags=0;
+        int lives=GetSlotLivesRemaining(0);
+        extern int nx_pan[2];
+        gViewLeftBeforeShake[0]=(wall+8)*4096-nx_pan[0]+(int)nx_margin*4096;
+        party_contacts(q,1);
+        if(q->mPos.x>=wall*4096 || nx_dead!=2 || nx_lives[1]!=4 ||
+           GetSlotLivesRemaining(0)!=lives)return 185;
+    }
+    return 0;
+}
 // Exercise the real contact and camera code on a flat stretch of World 1-1.
 extern "C" int nx_party_probe(unsigned frame){
     // Approach the real 1-1 pole from the left so the level spawns it.
     // P2 grabs it normally in a pair and destroys it in a trio.
     if(nx_party==2 || nx_party==3){
         if(frame==3140 && nx_party==3 && !party_player(1)->TryRequestAllowedPower(SLOT_PLAYER_STATE_POWER_GIANT))return 80;
+        // Move the camera with the initial teleport, then approach at its
+        // tracking speed so the test doesn't crush the trailing players.
+        if(frame==3200)gViewLeftBeforeShake[0]=gViewLeft[0]=(3100-128)*4096;
         if(frame>=3200 && frame<3470 && !finish_ticks){
             for(unsigned i=0;i<nx_party;i++){
                 SlotPlayer *v=party_player(i);
                 if(!v)return 79;
-                int x=3100+(frame-3200)*10;
+                int x=3100+(frame-3200)*6;
                 if(x>4032)x=4032;
                 v->mPos.x=(i==1?x:x-42-i*14)*4096;
                 v->mPos.y=-400*4096;
@@ -213,7 +406,7 @@ extern "C" int nx_party_probe(unsigned frame){
             }
         }
         if(frame==3280 && nx_party==3 && party_player(1)->mPower!=SLOT_PLAYER_STATE_POWER_GIANT)return 81;
-        if(frame==3470 && (!finish_ticks || nx_leader!=1))return 77;
+        if(frame==3470 && (!finish_ticks || nx_leader!=1 || nx_dead))return 77;
         if(frame==3800 && party_player(0))return 78;
         return 0;
     }
@@ -343,7 +536,7 @@ extern "C" int nx_party_probe(unsigned frame){
         if(r->mPos.x>gViewLeft[0]+nx_pan[0]+gViewWidth[0]+(int)nx_margin*gZoom[0])return 49;
         if(frame==3189){
             nx_log("party width",gViewWidth[0]);
-            if(gViewWidth[0]!=5632*256)return 50;
+            if(gViewWidth[0]<=5632*256 || gViewWidth[0]>PartyCamera::maxScale*256)return 50;
         }
     }
     return 0;

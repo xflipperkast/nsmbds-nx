@@ -161,10 +161,22 @@ for first in 1 2; do
     NSMB_DOOR_TEST=$first NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 3600 adventure 2 2>"door-$first.log"
     grep -q 'door joined' "door-$first.log"
 done
+NX_CAMERA_TEST=1 NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 3500 adventure 2 2>party-camera.log
+for axis in x y; do
+    NX_SPREAD_TEST=$axis NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 3840 adventure 2 2>"party-spread-$axis.log"
+done
+NX_MEGA_TEST=1 NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 4810 adventure 4 2>party-mega-1.log
+for player in 2 3 4; do
+    NX_STOMP_TEST=$player NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 3520 adventure 4 2>"party-stomp-$player.log"
+    NX_MEGA_TEST=$player NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 4510 adventure 4 2>"party-mega-$player.log"
+done
+NX_LUIGI_FIRST=1 NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 4100 adventure 2 2>party-luigi.log
+NX_REVERSE_ROSTER=1 NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 4100 adventure 4 2>party-reverse.log
 for players in 2 3 4; do
     NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 4100 adventure "$players"
 done
 NSMB_BATCH_TEST=1 timeout 45 ./game "$rom" 1200 mini
+NX_LUIGI_FIRST=1 NSMB_BATCH_TEST=1 timeout 60 ./game "$rom" 6000 split 2>split-luigi.log
 NSMB_BATCH_TEST=1 timeout 60 ./game "$rom" 6000 split 2>split.log
 for arena in 1 2 3 4; do
     NSMB_TEST_ARENA=$arena NSMB_BATCH_TEST=1 timeout 60 ./game "$rom" 6000 split 2>"split-$arena.log"

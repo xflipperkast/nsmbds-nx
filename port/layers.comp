@@ -150,7 +150,7 @@ void main(){
         if(ink<=0 && (dc&2048)!=0)ink=bg(3);
         if(ink<=0 && (dc&512)!=0)ink=bg(1);
         ink=max(0,ink);
-        int shade=174-134*gap/43;
+        int shade=174-134*gap/max(43,border);
         ink=packRGB((unpackRGB(ink)*shade)>>8);
         int effect=(reg(80)>>6)&3;
         if(effect>=2 && (reg(80)&4)!=0)ink=fade(ink,effect,min(16,reg(84)&31));

@@ -6,6 +6,27 @@
 int main(void){
  static uint32_t panel[PANEL_W*PANEL_H];
  menu=true;
+ for(int n=2;n<=4;n++){
+    unsigned all=(1u<<n)-1;
+    party_open(n==2?PARTY_VERSUS:PARTY_ADVENTURE,n,NULL);
+    unsigned keys[4]={16};
+    assert(!party_step(keys,all));
+    assert(party_select.who[0]==1 && party_select.who[1]==0);
+    keys[0]=1;
+    assert(!party_step(keys,all));
+    keys[0]=0;keys[1]=16;
+    assert(!party_step(keys,all) && party_select.who[0]==1);
+    for(int i=0;i<n;i++)keys[i]=1;
+    assert(!party_step(keys,all) && party_select.ready==all);
+    settings_draw(panel);
+    assert(!party_step(keys,all&~2u) && !(party_select.ready&2));
+    assert(!party_step(keys,all));
+    assert(party_step(keys,all)==1);
+    keys[0]=2;
+    assert(!party_step(keys,all) && !(party_select.ready&1));
+    assert(party_step(keys,all)==-1);
+ }
+ party_select.mode=0;
  for(int i=0;i<5;i++){
     int first=selection;
     settings_move(1);settings_move(-1);

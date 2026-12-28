@@ -292,6 +292,8 @@ static void draw_affine_bg(const Engine *e, int bg, int y, uint16_t *out, int ki
         screen_base += ((e->dispcnt >> 27) & 7) * 0x10000;
         char_base += ((e->dispcnt >> 24) & 7) * 0x10000;
     }
+    bool terrain=e->is_a && bg==2 && kind==1 && w==512 && split_tiles;
+    if(terrain)w=1024;
     uint32_t bitmap_base = ((cnt >> 8) & 31) * 0x4000;
     bool ext = e->dispcnt & 0x40000000;
     int x0, x1;
@@ -319,7 +321,8 @@ static void draw_affine_bg(const Engine *e, int bg, int y, uint16_t *out, int ki
             if (!idx) continue;
             color = e->pal[idx];
         } else if (kind == 1) {
-            uint16_t entry = rd16(e->map, e->f->vram, e->bg_region, screen_base + ((sy / 8) * (w / 8) + sx / 8) * 2);
+            unsigned cell=(sy / 8) * (w / 8) + sx / 8;
+            uint16_t entry = terrain?split_tiles[cell]:rd16(e->map, e->f->vram, e->bg_region, screen_base + cell * 2);
             uint32_t tx = sx & 7, ty = sy & 7;
             if (entry & 0x400) tx = 7 - tx;
             if (entry & 0x800) ty = 7 - ty;

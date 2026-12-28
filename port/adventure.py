@@ -1,6 +1,6 @@
 """Native shared-camera campaign hooks for the private build tree."""
 from pathlib import Path
-import hashlib, struct, subprocess
+import hashlib, re, struct, subprocess
 
 def unpack_obj(data):
     if data[0]!=16:raise ValueError('Expected LZ10 OBJ data')
@@ -16,6 +16,67 @@ def unpack_obj(data):
                 for _ in range((pair>>12)+3):out.append(out[-1-(pair&4095)])
             else:out.append(next(src))
     return out
+
+# 24x24 profile portraits. Waluigi then Wario, sharing one DS OBJ palette.
+def party_icons():
+    rows="""........................
+..........QQRRR.........
+........QQRRSSSH........
+.......QQRRSHHHHH.......
+......QQRRSSHSSSH.......
+......QQRRSSHHHSH.......
+.....IQQQRRRRHHSH.......
+.....IQQQQRRRRRRRRR.....
+....IIQQQQQQQRRRQQQQI...
+....IQQQQQIIJJHHKKKKI...
+....IKKKIIJGEEEGJI......
+...JIIKKIGEEHKKKJ.......
+...JCIIKJGCEEHIKG.......
+...JECKIIGCEHJIFCCCG....
+...JGCKIKJGEHIIACEECCG..
+...JGEGIKICCGKIAFCCCAA..
+....JJJIIKKIIKKJAAAAI...
+......JIIJIKKKKKIKK.....
+.......IIJGIIKKKI.......
+........IJGCEHHGJ.......
+.........IJGCCEGI.......
+..........IIJGCGJ.......
+............IIJJ........
+........................
+........................
+..........VVWWWV........
+........VVWWWHHHV.......
+......IVVWWHHPHHHPH.....
+.....IVVWWWHHPHPHPH.....
+....IVVVWWWWHHPHPHH.....
+....IVVVVWWWWWWWWV......
+...IIVVVVVVWWWWWWWWWV...
+...IIIVVVVVVVVVVVVVVVI..
+...IIIKKKIIJJJHHKKKKKI..
+...IKKKKIJCEEJGGII......
+..JGIKKKIGEEHKKKKG......
+..JECIKKJCEEHJIKCGGG....
+..JEEGIKKICEHIIACCECCG..
+..JGEJIKKJGGKIAFCEECCG..
+..JGJJIIKKIIKKAFFCCAAI..
+...IJGCIKKKKKKKIAAAII...
+..JGEECGIKKIKKKKKKKI....
+..JGCEEGGJHHIIKIIHIJ....
+...JGCEEGJHHHHHHHJGJ....
+....JJGCCGGJJJJJGCI.....
+......IIJGGCCCCGGJ......
+.........IIIIJJJI.......
+........................""".splitlines()
+    colors='.AIJKGHECFPQRSVW'
+    rgb=(0,0xa03830,0x704028,0x806860,0x280000,0xc89070,0xe8e0c0,0xf8c098,
+         0xe89880,0xe85050,0x3038a8,0x381868,0x6828a8,0xa058d8,0xc08810,0xffe028)
+    tiles=bytearray(576)
+    assert len(rows)==48 and all(len(row)==24 for row in rows)
+    for y,row in enumerate(rows):
+        for x,key in enumerate(row):
+            tile=((0,1,4),(2,3,5),(6,7,8))[y%24//8][x//8]+9*(1-y//24)
+            tiles[32*tile+y%8*4+x%8//2]|=colors.index(key)<<(4*(x%2))
+    return tiles+struct.pack('<16H',*((v>>19)|((v>>11&31)<<5)|((v>>3&31)<<10) for v in rgb))
 
 def model_data():
     base=Path(__file__).resolve().parents[1]/'decomp/extract'
@@ -40,11 +101,182 @@ def model_data():
         a,b=struct.unpack_from('<II',rom,fat+8*index)
         return unpack_obj(rom[a:b])
     # The original 1P OBJ layout uses nine tiles per face and palette 7.
-    icons=obj(2057)[118*32:136*32]+obj(2013)[224:256]
-    return ('extern "C" const unsigned char nx_icons[]={'+','.join(map(str,icons))+'};\n'+
+    icons=party_icons()
+    # Same 24x24 OBJ faces as the life HUD, in roster order.
+    vanilla=(base/'baserom_nsmb_usa.nds').read_bytes()
+    fat=struct.unpack_from('<I',vanilla,72)[0]
+    rom=vanilla
+    originals=obj(2057)[118*32:136*32]+obj(2013)[224:256]
+    faces=[]
+    for source,index in ((originals,0),(originals,1),(icons,1),(icons,0)):
+        palette=struct.unpack_from('<16H',source,576)
+        for y in range(24):
+            for x in range(24):
+                tile=((0,1,4),(2,3,5),(6,7,8))[y//8][x//8]+9*index
+                value=source[tile*32+y%8*4+x%8//2]>>(4*(x%2))&15
+                faces.append((palette[value]|32768) if value else 0)
+    return ('extern "C" const unsigned short nx_faces[]={'+','.join(map(str,faces))+'};\n'+
+            'extern "C" const unsigned char nx_icons[] __attribute__((aligned(4)))={'+','.join(map(str,icons))+'};\n'+
             'static const unsigned char *nx_model(unsigned id){switch(id){'+'\n'.join(cases)+'}return 0;}\n')
 
 def adventure(p,s):
+    # Forward the actual player from each enemy callback. mContactSlot is
+    # still the campaign slot, so a lookup there would bounce the leader.
+    if 'ResolveStompContact(' in s:
+        if p.name in ('reactive_object.h','reactive_object.cpp'):
+            s=s.replace('ResolveStompContact(Collider *collider,',
+                        'ResolveStompContact(SlotPlayer *stomper, Collider *collider,')
+            s=s.replace('ownObject->ResolveStompContact(ownCollider,',
+                        'ownObject->ResolveStompContact(otherObject, ownCollider,')
+        else:
+            def forward_player(m):
+                return m[0].replace('ResolveStompContact(', 'ResolveStompContact('+m[1]+', ')
+            s=re.sub(r'^\w+ \w+::\w+\(Collider \*\w+, SlotPlayer \*(\w+)\) \{.*?(?=^\w+ \w+::|\Z)',
+                     forward_player,s,flags=re.M|re.S)
+    if str(p)=='src/ov008/load_files_and_mat_texture_params.cpp':
+        return '#include "main/slot_players.h"\nextern "C" unsigned nx_party,nx_skin,nx_roster[4];\n'+s.replace(
+            '    LoadTwoMatTextureParams();','''    for(unsigned i=0;i<nx_party;i++){
+        nx_skin=1;
+        if(nx_roster[i]==2)LoadLuigiMatTextureParams();
+        if(nx_roster[i]==3)LoadMarioMatTextureParams();
+        nx_skin=0;
+    }
+    LoadTwoMatTextureParams();''')
+    if str(p) in ('src/ov008/world_map_scene.cpp','src/ov008/node_marker.cpp'):
+        # The DS has two voice banks and two cursor variants. Leave the
+        # course save character untouched when entering the selected node.
+        for ref in ('[gCharacterIndex]','SetSoundCharacterIndex(gCharacterIndex)','tableIndex = gCharacterIndex'):
+            s=s.replace(ref,ref.replace('gCharacterIndex','(nx_party?(nx_roster[0]==1 || nx_roster[0]==2):gCharacterIndex)'))
+        a='    UploadSubObjGraphicsAndPalette();'
+        return '#include "vram_load_2d_graphics.h"\n#include "cpu_clear_copy_fill_bytes.h"\nextern "C" const unsigned char nx_icons[];\nextern "C" unsigned nx_party,nx_roster[4],nx_newer;\n'+s.replace(a,a+'''
+    // Vanilla course_select_d uses palette 9 only for its two faces.
+    if(nx_party && !nx_newer && nx_roster[0]>=2){
+        unsigned luigi=nx_roster[0]==2;
+        GXS_LoadOBJ(nx_icons+288*luigi,32*(luigi?105:76),288);
+        MIi_CpuCopyFast(nx_icons+576,(u8*)SUB_OBJ_PLTT_PTR+288,32);
+    }''')
+    if str(p)=='src/ov008/world_map.cpp':
+        # Keep the original cursor, route, animation state and save slot.
+        # Extra models live outside the fixed-size world map object.
+        s=s.replace('WorldMap::~WorldMap() {}','''
+extern "C" unsigned nx_party,nx_roster[4],nx_powers[4],nx_skin;
+static WorldMapCharacterModel *companions[4];
+struct MapSeat { alignas(WorldMapCharacterModel) unsigned char storage[sizeof(WorldMapCharacterModel)]; };
+static MapSeat seats[3];
+// Record actual trail transforms so bends, bridges and changes of height
+// follow the map animation. Shorten the trail while settling onto a node.
+static MtxFx43 trail[96];
+static int trailCount;
+template<class T> static auto trailAxis(T &m,int i)->decltype((m.mRows[3].x)){
+    auto &v=m.mRows[3];
+    return i==0?v.x:i==1?v.y:v.z;
+}
+static int trailDistance(const MtxFx43 &a,const MtxFx43 &b){
+    int total=0,largest=0;
+    for(int k=0;k<3;k++){
+        int d=trailAxis(a,k)-trailAxis(b,k);
+        if(d<0)d=-d;
+        total+=d;
+        if(d>largest)largest=d;
+    }
+    return largest+(total-largest)/2;
+}
+static void recordTrail(const MtxFx43 &lead){
+    if(trailCount && trailDistance(lead,trail[0])>48*4096)trailCount=0;
+    if(!trailCount || trailDistance(lead,trail[0])>=4096){
+        if(trailCount<96)trailCount++;
+        for(int i=trailCount-1;i>0;i--)trail[i]=trail[i-1];
+        trail[0]=lead;
+    }
+}
+static MtxFx43 followTrail(const MtxFx43 &lead,int distance){
+    MtxFx43 from=lead;
+    for(int k=0;k<trailCount;k++){
+        int step=trailDistance(from,trail[k]);
+        if(step>distance){
+            for(int j=0;j<3;j++)
+                trailAxis(from,j)+=(long long)(trailAxis(trail[k],j)-trailAxis(from,j))*distance/step;
+            break;
+        }
+        distance-=step;
+        from=trail[k];
+    }
+    return from;
+}
+static MtxFx43 followers[4];
+static bool positioned;
+inline void *operator new(__SIZE_TYPE__,MapSeat &seat){return seat.storage;}
+WorldMap::~WorldMap() {
+    for(unsigned i=1;i<4;i++){
+        if(companions[i])companions[i]->~WorldMapCharacterModel();
+        companions[i]=NULL;
+    }
+}''')
+        s=s.replace('mCharacterIndex = gCharacterIndex;', 'mCharacterIndex = nx_party ? 0 : gCharacterIndex;')
+        a='''    for (index = 0; index < 2; index++) {
+        if (mCharacterModels[index].TryInitModel(index, GetSlotPower(0), 1) == 0) {'''
+        assert s.count(a)==1
+        s=s.replace(a,'''    if(nx_party){
+        trailCount=0;
+        positioned=false;
+        for(unsigned i=0;i<nx_party;i++){
+            WorldMapCharacterModel *model=i?(companions[i]=new(seats[i-1]) WorldMapCharacterModel()):&mCharacterModels[0];
+            if(!model)return FALSE;
+            unsigned id=nx_roster[i];
+            nx_skin=id>=2;
+            model->mTexturePatternAnimationIndex=-1;
+            BOOL ok=model->TryInitModel(id==1 || id==2,i?nx_powers[i]:GetSlotPower(0),1);
+            nx_skin=0;
+            if(!ok)return FALSE;
+        }
+    }else
+'''+a)
+        a='    mCharacterModels[mCharacterIndex].AdvanceAnimationUnlessFrozen(mAnimationFreezeFlags);'
+        s=s.replace(a,a+'''
+    for(unsigned i=1;i<nx_party;i++){
+        WorldMapCharacterModel *guest=companions[i];
+        WorldMapCharacterModel &lead=mCharacterModels[0];
+        if(guest->mAnimationIndex!=lead.mAnimationIndex)
+            guest->StartAnimation(lead.mAnimationIndex,0);
+        guest->AdvanceAnimationUnlessFrozen(mAnimationFreezeFlags);
+    }''')
+        a='        mCharacterModels[mCharacterIndex].DrawWithMatrixAndScale(&drawMatrix, &mCharacterScale);'
+        assert s.count(a)==1
+        return s.replace(a,'''        if(nx_party){
+            bool walking=mState==WORLD_MAP_STATE_TRAVEL || mState==WORLD_MAP_STATE_SCRIPTED_TRAVEL;
+            if(!walking)trailCount=0;
+            recordTrail(drawMatrix);
+            for(int i=nx_party-1;i>=0;i--){
+                MtxFx43 pos=drawMatrix;
+                Vector scale=mCharacterScale;
+                if(i){
+                    static const int dx[]={0,-20,20,0},dz[]={0,-16,-16,-34};
+                    if(walking)pos=followTrail(drawMatrix,i*19*4096);
+                    else{
+                        pos.mRows[3].x+=(nx_party==2?0:dx[i])*4096;
+                        pos.mRows[3].z+=(nx_party==2?-21:dz[i])*4096;
+                    }
+                    int gap=trailDistance(pos,followers[i]);
+                    if(positioned && gap>4*4096 && gap<120*4096){
+                        for(int k=0;k<3;k++){
+                            int last=trailAxis(followers[i],k);
+                            trailAxis(pos,k)=last+(long long)(trailAxis(pos,k)-last)*4*4096/gap;
+                        }
+                    }
+                    followers[i]=pos;
+                    int base=gCharacterScaleByPower[GetSlotPower(0)];
+                    int size=gCharacterScaleByPower[nx_powers[i]];
+                    scale.x=scale.x*size/base;
+                    scale.y=scale.y*size/base;
+                    scale.z=scale.z*size/base;
+                }
+                nx_skin=nx_roster[i]>=2;
+                (i?companions[i]:&mCharacterModels[0])->DrawWithMatrixAndScale(&pos,&scale);
+                nx_skin=0;
+            }
+            positioned=true;
+        }else
+'''+a)
     bosses={'KoopaNew','KoopaJr','KoopaJrDemo','BossPackun','SandWorm','Bosspuku',
             'ThunderJugem','Chorotank','Kuribo'}
     if str(p).startswith(('src/ov013/','src/ov014/','src/ov015/','src/ov016/','src/ov017/',
@@ -100,23 +332,109 @@ static void nx_pole_contact(Collider *pole,Collider *actor){
         s=s.replace(a,'    nx_finish_tick();\n'+a)
         a='s32 CourseScene::Release() {'
         return 'extern "C" void nx_party_end(unsigned);\n'+s.replace(a,a+'\n    nx_party_end(gCourseEndFlags);')
+    if p.name=='sound_requests.cpp':
+        # The bounds check already scales with zoom, but the sound player
+        # always pans and attenuates around pixel 128 on a 256-pixel screen.
+        a='        StartSeqArcWithPositionAndLevel(index, seqArc, positionAndVolume, level);'
+        assert s.count(a)==2
+        return 'extern "C" unsigned nx_party,nx_margin; extern "C" int nx_pan[2];\n'+s.replace(a,'''        if(nx_party && position->z!=0x76543210 && gZoom[gCurrentSlot]>0){
+            int scale=gZoom[gCurrentSlot];
+            int dx=positionAndVolume[0]*4096-nx_pan[gCurrentSlot]-128*scale;
+            positionAndVolume[0]=128+dx*128/((128+(int)nx_margin)*scale);
+        }
+'''+a,1)
+    if p.name=='reactive_object.h':
+        # Preserve the object layout. A throw outlives the player's link to
+        # the shell, so retain the roster index through the slide as well.
+        a='u8 pad_3e5;'
+        assert s.count(a)==1
+        return s.replace(a,'u8 mPartyCarrier=0xff;\n    SlotPlayer *CarryOwner();')
+    if p.name=='koopa_troopa.cpp':
+        return s.replace('mFacing = GetObjectBySlot(mOwnerSlot)->mFacing;',
+                         'mFacing = CarryOwner()->mFacing;')
     if p.name=='reactive_object.cpp':
+        start=s.index('void ReactiveObject::StartBeingCarried() {')
+        end=s.index('s32 ReactiveObject::AdvanceOnExecute()',start)
+        carried=s[start:end].replace('GetObjectBySlot(mOwnerSlot)','CarryOwner()')
+        carried=carried.replace('    mBehaviorState = BEHAVIOR_STATE_BEING_CARRIED;',
+                                '    mPartyCarrier=(player->mCreationParam>>8)&3;\n    mBehaviorState = BEHAVIOR_STATE_BEING_CARRIED;')
+        carried=carried.replace('    mOwnerSlot = striker->mOwnerSlot;',
+                                '    mPartyCarrier=(striker->mCreationParam>>8)&3;\n    mOwnerSlot = striker->mOwnerSlot;')
+        s=s[:start]+'''extern "C" void *nx_players[4];
+SlotPlayer *ReactiveObject::CarryOwner(){
+    if(mPartyCarrier<nx_party && nx_players[mPartyCarrier])
+        return (SlotPlayer*)nx_players[mPartyCarrier];
+    return GetObjectBySlot(mOwnerSlot);
+}
+
+'''+carried+s[end:]
+        s=s.replace('carrier = GetObjectBySlot(mOwnerSlot);','carrier = CarryOwner();')
+        s=s.replace('TryUnlinkObject(GetObjectBySlot(ownObject->mOwnerSlot), ownObject);',
+                    'TryUnlinkObject(ownObject->CarryOwner(), ownObject);')
+        # A newly thrown/kicked shell protects its owner for 12-16 frames.
+        # Use the spare DS contact timer for hits on the rest of the party.
+        start=s.index('void ResolveSlideOrThrownContact(')
+        end=s.index('void ResolveCarriedContact(',start)
+        slide=s[start:end]
+        a='ownObject->mSlotContactBlockRemaining[otherObject->mOwnerSlot]'
+        assert slide.count(a)==3
+        slide=slide.replace(a,'contactBlock')
+        a='    if (contactBlock != 0) {'
+        s=s[:start]+slide.replace(a,'''    int contactSlot=otherObject->mOwnerSlot;
+    if(nx_party && ownObject->mKindNumber==PROCESS_KIND_KOOPA_TROOPA &&
+       ownObject->mPartyCarrier<nx_party && otherObject!=ownObject->CarryOwner())contactSlot=1;
+    u16 &contactBlock=ownObject->mSlotContactBlockRemaining[contactSlot];
+'''+a)+s[end:]
+        a='    player = GetContactSlotPlayer(collider);'
+        assert s.count(a)==1
+        s='extern "C" unsigned nx_party;\n'+s.replace(a,
+            '    player = nx_party ? stomper : GetContactSlotPlayer(collider);')
         # These score paths only carry the shared DS slot. Route a 1-Up
         # to the closest active character at the original award position.
         return 'extern "C" int nx_guest_life(int,int);\n'+s.replace(
             '        AddLifeToSlot(slot);',
             '        if(!nx_guest_life(position->x,position->y))AddLifeToSlot(slot);')
+    if p.name=='tile_map_view_ov000.cpp':
+        start=s.index('void TileMapView::UpdateSlotScroll(')
+        i=s.index('    RefreshScaledScroll(slotIndex);',start)
+        return 'extern "C" int nx_camera_center(int*,int*); extern "C" unsigned nx_margin;\n'+s[:i]+'''
+    int cx,cy;
+    if(!slotIndex && !gScrollCatchUpRequested[0] && nx_camera_center(&cx,&cy)){
+        // Constrain the group framing once, using the original room limits.
+        int left=gLeftBoundOverrides[0]?gLeftBoundOverrides[0]:gSlotLeftBounds[0];
+        int bottom=gBottomBoundOverrides[0]?gBottomBoundOverrides[0]:mBottomBound[0];
+        int x0=left+gViewWidth[0]/2,x1=gSlotRightBounds[0]-gViewWidth[0]/2;
+        int y0=gSlotTopBounds[0]+gViewHeight[0]/2,y1=bottom-gViewHeight[0]/2;
+        // Include widescreen in the camera itself. A post-zoom pan would
+        // be multiplied again by the DS affine terrain transform.
+        int half=(128+(int)nx_margin)*(gViewWidth[0]>>8);
+        int roomLeft=gSlotRectLeftRightFixed[0][0]+half;
+        int roomRight=gSlotRectLeftRightFixed[0][1]-half;
+        if(roomLeft>roomRight)x0=x1=roomLeft+(roomRight-roomLeft)/2;
+        else{
+            if(x0<roomLeft)x0=(roomLeft+4095)&~4095;
+            if(x1>roomRight)x1=roomRight&~4095;
+        }
+        // A narrow room stays centered. A short room stays floor-aligned.
+        // Never alternate between incompatible upper and lower bounds.
+        cx=x0>x1?x0+(x1-x0)/2:cx<x0?x0:cx>x1?x1:cx;
+        cy=y0>y1?y1:cy<y0?y0:cy>y1?y1:cy;
+        mHorizontalLimited[0]=cx<=x0 || cx>=x1;
+        viewTransform->mCenterX=cx>>12;
+        viewTransform->mCenterY=cy>>12;
+        gHorizontalScrolls[0].mMainScroll=cx-128*4096;
+        gVerticalScrolls[0].mMainScroll=cy-96*4096;
+    }
+'''+s[i:]
     if p.name=='tile_map_view_display_layers.cpp':
         a='void Upload1PGameInSubObjGraphics(void) {'
         s='extern "C" void nx_hud_data(const void*,const void*);\n'+s.replace(a,a+'\n    nx_hud_data(gSubObjGraphicsData,gSubObjPaletteData);')
         a='            RefreshViewCenter(&viewCenter, i);'
-        return 'extern "C" int nx_party_focus(int,int*);\n'+s.replace(a,'''
-            int playerX=viewCenter.x;
-            if(!i && !gViewScrollMode && !gDeathStartedForScroll[0] &&
-               !gHorizontalToTargetActive && gPathScrollNextPointIndex[0]<2)
-                viewCenter.x=nx_party_focus(viewCenter.x,&gZoom[0]);
-'''+a).replace('            ActivateRegionPartAtPlayer(&viewCenter, i);',
-                '            viewCenter.x=playerX;\n            ActivateRegionPartAtPlayer(&viewCenter, i);')
+        return 'extern "C" void nx_party_focus(int*,int);\n'+s.replace(a,'''
+            if(!i)nx_party_focus(&gZoom[0],!gViewScrollMode && !gDeathStartedForScroll[0] &&
+               !gHorizontalToTargetActive && gPathScrollNextPointIndex[0]<2 &&
+               !(gCourseTables[0].mRecord->mBits & COURSE_TABLE_FLAG_WRAP));
+'''+a)
     if p.name not in ('file_loading.cpp','slot_players.cpp','slot_player.cpp','slot_player_state.cpp','character_model.cpp','title_menu.cpp'):
         return s
     if p.name=='file_loading.cpp':
@@ -160,7 +478,6 @@ static unsigned nx_model_id(unsigned id){return nx_skin ? (id&65535)+0x7000 : id
         nx_skin=0;
     }
     LoadTwoMatTextureParams();''',1)
-        import re
         s=re.sub(r'AcquireHeapFileInActiveSlots\((0xc52[0-9a-f]06d[12346789ac]),',r'AcquireHeapFileInActiveSlots(nx_model_id(\1),',s)
         s='static unsigned guestPal[16],guestTex[40];\n'+s
         for array,guest in [('gMatTexPlttBaseTable','guestPal'),('gMatTexImageParamTable','guestTex')]:
@@ -201,7 +518,18 @@ static unsigned nx_model_id(unsigned id){return nx_skin ? (id&65535)+0x7000 : id
                     'gPartNoFlagsTexPlttBaseIndices[mCharacterIndex][nx_skin?0:mBodyIndex]')
         for name in ('gBodyModelFileIdByCharacter[mCharacterIndex]','gPartModelFileIdByCharacter[mCharacterIndex][j]'):
             s=s.replace('FindSlotFileData('+name+')','FindSlotFileData(nx_model_id('+name+'))')
+    if p.name in ('slot_player.cpp','slot_player_state.cpp'):
+        # All power changes, including damage and respawn, used to clear
+        # slot zero's Mega timer even when a teammate owned the power.
+        s=s.replace('gColorTimers[mOwnerSlot] = 0;', 'SetColorTimer(mOwnerSlot, 0);')
+        s=s.replace('SetColorTimer(mOwnerSlot, ', 'SetPlayerMegaTimer(this, ')
+        s=s.replace('SetColorTimer(slotPlayer->mOwnerSlot, ', 'SetPlayerMegaTimer(slotPlayer, ')
     if p.name=='slot_player_state.cpp':
+        s='class SlotPlayerState; void SetPlayerMegaTimer(SlotPlayerState *, int);\n'+s
+        # Clearing one player's request must not cut off another's Mega theme.
+        a='        RequestSoundEndIfLastRequest(mSoundRequest);'
+        assert s.count(a)==1
+        s=s.replace(a,'        if(nx_party && mSoundRequest==3 && GetColorTimer(mOwnerSlot))return;\n'+a)
         # When the last survivor falls, charge the player who fell, then
         # use the original course-failure path with the remaining team lives.
         a='    if (mLifeRemoved == 0) {'
@@ -244,6 +572,37 @@ static unsigned nx_model_id(unsigned id){return nx_skin ? (id&65535)+0x7000 : id
         return;
     }''')
     if p.name=='slot_player.cpp':
+        a='void SlotPlayer::StartPowerChangeSound() {'
+        assert s.count(a)==1
+        s=s.replace(a,'''// Keep the gauge active until the last Mega player shrinks. The player
+// timers, like the saved powers, can survive a pipe into the next room.
+static s16 partyMegaTicks[4];
+void SetPlayerMegaTimer(SlotPlayerState *player,int ticks){
+    if(!nx_party){
+        SetColorTimer(player->mOwnerSlot,ticks);
+        return;
+    }
+    unsigned member=(player->mCreationParam>>8)&3;
+    int previous=partyMegaTicks[member];
+    partyMegaTicks[member]=ticks;
+    int longest=0;
+    for(unsigned i=0;i<nx_party;i++)
+        if(partyMegaTicks[i]>longest)longest=partyMegaTicks[i];
+    SetColorTimer(player->mOwnerSlot,longest);
+    // Forced power loss can bypass the normal timer-expiry callback.
+    if(previous && !longest)RequestSoundEndIfLastRequest(3);
+}
+
+'''+a)
+        a='BOOL SlotPlayer::AdvanceSlotTimersAndBlink() {'
+        s=s.replace(a,a+'''
+    s16 &megaTicks=nx_party?partyMegaTicks[(mCreationParam>>8)&3]:gColorTimers[mOwnerSlot];''')
+        a='''        if (gColorTimers[mOwnerSlot] != 0) {
+            gColorTimers[mOwnerSlot]--;'''
+        assert s.count(a)==1
+        s=s.replace(a,'''        if (megaTicks != 0) {
+            SetPlayerMegaTimer(this,megaTicks-1);''')
+        s=s.replace('s32 colorTimer = gColorTimers[mOwnerSlot];','s32 colorTimer = megaTicks;')
         s='''extern "C" unsigned nx_skin,nx_party,nx_roster[4];
 struct NxSkinScope {
     unsigned previous;
@@ -253,6 +612,22 @@ struct NxSkinScope {
 '''+s
         for a in ('BOOL SlotPlayer::TryCreateModelsOrLocateTexture() {','void SlotPlayer::DrawModel(BOOL drawFlag) {'):
             s=s.replace(a,a+'\n    NxSkinScope skin(mCreationParam);')
+        if 'void SlotPlayer::DrawModel(BOOL drawFlag) {' in s:
+            s=s.replace('void SlotPlayer::DrawModel(BOOL drawFlag) {','''#ifdef __i386__
+extern "C" unsigned g_port_draw_id,nx_portraits;
+#endif
+void SlotPlayer::DrawModel(BOOL drawFlag) {
+#ifdef __i386__
+    if(nx_portraits)g_port_draw_id=1+((mCreationParam>>8)&3);
+#endif''')
+            s=s.replace('mStatusFlags & PLAYER_FLAG_INVINCIBLE_DRAW);','''mStatusFlags & PLAYER_FLAG_INVINCIBLE_DRAW);
+#ifdef __i386__
+    g_port_draw_id=0;
+#endif''')
+            s=s.replace('ConcatRotationMatrixY(&gScratchMatrix, drawRotation.mAngleY);','''#ifdef __i386__
+    if(nx_portraits)drawRotation.mAngleY=0x0c00;
+#endif
+    ConcatRotationMatrixY(&gScratchMatrix, drawRotation.mAngleY);''')
         a='    slotPlayer->mPower = GetSlotPower(slotPlayer->mOwnerSlot);'
         assert s.count(a)==1
         s=s.replace(a,'''    unsigned member=(mCreationParam>>8)&3;
@@ -265,8 +640,16 @@ struct NxSkinScope {
         unsigned i=(firstObject->mCreationParam>>8)&3,j=(secondObject->mCreationParam>>8)&3;
         if(i>=j || firstObject!=nx_players[i] || secondObject!=nx_players[j] ||
            (nx_dead&((1u<<i)|(1u<<j))))return;
+        // Let Mega players pass through teammates without pushing or crushing them.
+        if(firstObject->mPower==SLOT_PLAYER_STATE_POWER_GIANT ||
+           secondObject->mPower==SLOT_PLAYER_STATE_POWER_GIANT)return;
     }
 '''+a)
+        # Keep normal bumps and head jumps, skipping competitive power attacks.
+        # A thrown shell has its own enemy collider and damage callback.
+        a='if (firstObject->ResolveContactByPower(secondObject, &firstHalfOverlapColumn) != 0)'
+        assert s.count(a)==1
+        s=s.replace(a,a.replace('if (','if (!nx_party && '))
         # Skip vertical player contact before power reactions or a head bounce.
         a='    gContactSide = firstObject->ComputeContactSide(secondObject);'
         assert s.count(a)==1

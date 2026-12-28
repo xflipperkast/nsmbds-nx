@@ -11,8 +11,15 @@ extern bool menu,course_active;
 extern unsigned map_active;
 bool fullscreen_map(void);
 extern int versus_mode,split_eye;
-extern int multiplayer_panel,multiplayer_choice,adventure_count,connected_pads;
-extern int characters[4];
+enum { PARTY_ADVENTURE=1, PARTY_VERSUS=2, PARTY_PAIRING=3 };
+typedef struct {
+    int mode,count,who[4];
+    unsigned ready,connected;
+    const uint16_t *faces;
+} PartySelect;
+extern PartySelect party_select;
+void party_open(int mode,int count,const uint16_t *faces);
+int party_step(const unsigned down[4],unsigned connected);
 extern uint32_t split_marker;
 extern int page;
 void settings_page(int direction);

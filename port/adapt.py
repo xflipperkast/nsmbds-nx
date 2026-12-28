@@ -276,12 +276,21 @@ static bool nx_sprite_visible(int x,int width,unsigned options){
         s=s.replace('u32 GetParticipantCount(void) {','u32 GetParticipantCount(void) { if(nx_match)return 2;')
     if p.name=='tile_map_view_display_layers.cpp':
         s='extern "C" void nx_marker(int,int); extern "C" int nx_pan[2];\n'+s
-        s='extern "C" unsigned nx_match,nx_margin;\n'+s.replace('gOwnParticipantIndex','gCurrentSlot')
+        s='extern "C" unsigned nx_match,nx_margin,nx_party;\n'+s.replace('gOwnParticipantIndex','gCurrentSlot')
         # Refill the visible span for the active camera. Include an extra
         # column at either edge for unaligned scroll and tile updates.
         anchor='    AdvanceBg2ScreenFillAndLineScroll(currentSlot);'
         s=s.replace(anchor,anchor+'''
-    if(nx_match==1 && !gMirrorTransitionState){
+    if(nx_party && !gMirrorTransitionState){
+        // The DS incremental fill only covers the original camera. Refill
+        // the wider ring from the active course, including changed tiles.
+        int width=gViewWidth[0],pad=(width>>8)*nx_margin;
+        int left=gViewLeft[0]+nx_pan[0]-pad;
+        int right=left+width+2*pad;
+        int y=((gViewTop[0]>>12)-16)&~15;
+        for(int x=(left>>12)&~15;x<(right+4095)>>12;x+=16)
+            CopyColumnToBg2Screen(x,y,0);
+    }else if(nx_match==1 && !gMirrorTransitionState){
         int pad=(nx_margin+31)&~15;
         u16 x=(gHorizontalScrolls[currentSlot].mMainScroll>>12)-pad;
         u16 y=(gVerticalScrolls[currentSlot].mMainScroll>>12)-128;
@@ -301,15 +310,27 @@ static bool nx_sprite_visible(int x,int width,unsigned options){
     }
     s32 pad=(width>>8)*nx_margin;
     s32 cursor=left+nx_pan[slot]-pad,end=cursor+width+2*pad;
+    // The grid has 22 rows and row zero is reserved. Cover tall
+    // cameras in non-overlapping strips aligned to tile boundaries.
+    int top=gViewTop[slot],height=gViewHeight[slot];
     while(cursor<end){
         s32 next=(cursor&~0xffff)+0x1b0000;
         if(next>end)next=end;
         gViewLeft[slot]=cursor;
         gViewWidth[slot]=next-cursor;
-        RefreshQuadGridCells(slot);
-        DrawQuadGrid(slot);
+        for(int row=top;row<top+height;){
+            int bottom=(row&~0xffff)+20*65536;
+            if(bottom>top+height)bottom=top+height;
+            gViewTop[slot]=row;
+            gViewHeight[slot]=bottom-row;
+            RefreshQuadGridCells(slot);
+            DrawQuadGrid(slot);
+            row=bottom;
+        }
         cursor=next;
     }
+    gViewTop[slot]=top;
+    gViewHeight[slot]=height;
     gViewLeft[slot]=left;
     gViewWidth[slot]=width;''')
     if p.name in ('tile_map_view_ov000.cpp','tile_map_view_display_layers.cpp'):
@@ -344,7 +365,8 @@ static bool nx_sprite_visible(int x,int width,unsigned options){
             // Report only the unused columns outside the DS playfield.
             if(first>last && width>=256){
                 s32 inset=(first-last)/(2*(width>>8));
-                nx_border[slotIndex]=inset>43?43:inset;
+                int maxInset=nx_party?170:43;
+                nx_border[slotIndex]=inset>maxInset?maxInset:inset;
             }
             s32 target=first>last ? first+(last-first)/2 :
                        left<first ? first : left>last ? last : left;
@@ -391,20 +413,20 @@ static bool nx_sprite_visible(int x,int width,unsigned options){
         s=s[:start]+scroll.rstrip()+s[end:]
         # A split camera sees both sides of the original 512 px ring at
         # once. Give the BG2 tiles and their animated quads a second bank.
-        s='extern "C" unsigned short nx_split_tiles[];\n'+s
+        s='extern "C" unsigned short nx_split_tiles[]; extern "C" unsigned nx_party;\n'+s
         anchor='u16 *TileMapView::GetBg2ScreenEntryPtr(u16 pixelX, u16 pixelY) {'
         s=s.replace(anchor,'''// The shortest arena wraps after 512 pixels. Its two visible
 // copies must fetch the same animated blocks and pipes.
 static unsigned nx_quad_bank(unsigned x){
-    return nx_match==1 ? (x & (gWrapMask>>12) & 0x200)<<1 : 0;
+    return nx_party ? (x&0x200)<<1 : nx_match==1 ? (x & (gWrapMask>>12) & 0x200)<<1 : 0;
 }
 '''+anchor+'''
-    if(nx_match==1 && gMirrorTransitionState<4)
+    if((nx_party || nx_match==1) && gMirrorTransitionState<4)
         return nx_split_tiles+((pixelX&0x3f8)>>3)+((pixelY&0x1f8)<<4);''')
         s=s.replace('gQuadGridCellValues = (u8 *) AcquireHeapBlockInActiveSlots(0x400);',
-                    'gQuadGridCellValues = (u8 *) AcquireHeapBlockInActiveSlots(nx_match==1?0x800:0x400);')
+                    'gQuadGridCellValues = (u8 *) AcquireHeapBlockInActiveSlots((nx_party || nx_match==1)?0x800:0x400);')
         s=s.replace('i < 0x400; i++) {\n        gQuadGridCellValues[i]',
-                    'i < (nx_match==1?0x800:0x400); i++) {\n        gQuadGridCellValues[i]')
+                    'i < ((nx_party || nx_match==1)?0x800:0x400); i++) {\n        gQuadGridCellValues[i]')
         for base in ('cellIndexBase','cellIndex'):
             anchor='cellIndex = '+base+' + ((pixelX & 0xf0) >> 4);'
             s=s.replace(anchor,anchor[:-1]+' + nx_quad_bank(pixelX);')
@@ -1019,8 +1041,20 @@ extern u8 *gBg2CharSourceBlock;
                 return;
             }
 '''+s[i:]
-        s='extern "C" int nx_pair(void);\n'+s.replace('mSelectedOpponentKind = pressedIndex;',
-            'if(pressedIndex==0 && !nx_pair())return;\n            mSelectedOpponentKind = pressedIndex;')
+        # Local players have already chosen characters in the controller panel.
+        # LAN keeps its original character page for host and guest selection.
+        a='mSelectedOpponentKind = pressedIndex;'
+        assert s.count(a)==1
+        s='extern "C" int nx_pair(void);\n'+s.replace(a,'''if(pressedIndex==0){
+                int pick=nx_pair();
+                if(!pick)return;
+                mSelectedOpponentKind=0;
+                mSelectedCharacter=pick-1;
+                mLabeledButtons[0].StartNudge();
+                RequestPageAndStartTimer(&gThirdPage,30,1);
+                return;
+            }
+            '''+a)
         s='extern "C" int nx_search(unsigned,unsigned,unsigned);\n'+s
         # Both consoles run the full game. Keep the character-specific
         # search messages and remove the old Download Play path.

@@ -85,7 +85,7 @@ void upload_layers(const FrameSnapshot *f,void *dst,LayerBounds *b,bool room_edg
     VramMap map;
     vram_map_build(&map,f->vramcnt);
     unsigned offset=sizeof in;
-    if(in.width==SPLIT_WIDTH && split_tiles){
+    if(split_tiles){
         in.terrain=offset;
         memcpy((uint8_t*)dst+offset,split_tiles,SPLIT_TILES*sizeof *split_tiles);
         offset+=SPLIT_TILES*sizeof *split_tiles;
