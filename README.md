@@ -148,11 +148,6 @@ Courses live in `Levels/01.nxl` through `Levels/99.nxl` next to the NRO. Saving 
 
 ### Newer DS 1.19 (USA)
 
-![Mario playing Newer DS in widescreen against the autumn hills](docs/screenshots/newer-widescreen.jpg)
-
-| Newer DS title screen | World 1 map |
-| --- | --- |
-| ![Newer DS title screen with its main menu](docs/screenshots/newer-title.jpg) | ![Autumn scenery on the Newer DS world map](docs/screenshots/newer-world-map.jpg) |
 
 - **File select** opens with **A** at the title prompt. Choose a slot with **Left/Right** and press **A** to start.
 - **Character select** opens with **Minus** during the level intro. Choose Mario or Luigi and confirm with **A**.
