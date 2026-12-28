@@ -140,7 +140,7 @@ Courses live in `Levels/01.nxl` through `Levels/99.nxl` next to the NRO. Saving 
 
 </details>
 
-## Mods
+## Mods (UNTESTED CAN HAVE MANY BUGS)
 
 1. Keep the original `nsmb.nds` beside the NRO. Place the USA **Newer DS 1.19** patch at `Mods/NewerDS.xdelta`.
 2. Press **ZL**, switch to **Mods** with **L/R**, choose **Newer DS 1.19** with **Left/Right** and press **A** to restart. Save first or you’ll lose unsaved progress.
