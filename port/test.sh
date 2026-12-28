@@ -165,6 +165,7 @@ NX_CAMERA_TEST=1 NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 350
 for axis in x y; do
     NX_SPREAD_TEST=$axis NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 3840 adventure 2 2>"party-spread-$axis.log"
 done
+NX_ITEM_TEST=1 NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 3700 adventure 4 2>party-items.log
 NX_MEGA_TEST=1 NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 4810 adventure 4 2>party-mega-1.log
 for player in 2 3 4; do
     NX_STOMP_TEST=$player NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 3520 adventure 4 2>"party-stomp-$player.log"

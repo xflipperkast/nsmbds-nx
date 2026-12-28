@@ -119,6 +119,22 @@ def model_data():
             'extern "C" const unsigned char nx_icons[] __attribute__((aligned(4)))={'+','.join(map(str,icons))+'};\n'+
             'static const unsigned char *nx_model(unsigned id){switch(id){'+'\n'.join(cases)+'}return 0;}\n')
 
+# Party members share one DS slot. Preserve the actor across synchronous
+# block creation and pickup callbacks, including nested calls and early exits.
+item_context = '''
+extern "C" unsigned nx_party,nx_reserve[4],nx_dead,nx_pads[4];
+extern "C" void *nx_players[4],*nx_item_actor;
+struct PartyItemActor {
+    void *previous;
+    PartyItemActor(void *actor):previous(nx_item_actor){if(nx_party)nx_item_actor=actor;}
+    ~PartyItemActor(){nx_item_actor=previous;}
+};
+static unsigned item_member(){
+    for(unsigned i=1;i<nx_party;i++)if(nx_item_actor && nx_players[i]==nx_item_actor)return i;
+    return 0;
+}
+'''
+
 def adventure(p,s):
     # Forward the actual player from each enemy callback. mContactSlot is
     # still the campaign slot, so a lookup there would bounce the leader.
@@ -349,7 +365,82 @@ static void nx_pole_contact(Collider *pole,Collider *actor){
         a='u8 pad_3e5;'
         assert s.count(a)==1
         return s.replace(a,'u8 mPartyCarrier=0xff;\n    SlotPlayer *CarryOwner();')
+    if p.name in ('reactive_object.cpp','content_block.cpp','content_object.cpp',
+                  'slot_player.cpp','sub_screen_panel.cpp','koopa_troopa.cpp'):
+        s=item_context+s
+    if p.name=='content_block.cpp':
+        a='    mCreatorSlot = (creationParams >> 16) & 3;'
+        s=s.replace(a,a+'\n    if(nx_party && nx_item_actor)mPartyCarrier=item_member();')
+        s=s.replace('GetObjectBySlot(mCreatorSlot);','nx_party ? CarryOwner() : GetObjectBySlot(mCreatorSlot);')
+        a='BOOL ContentBlock::TryCreateContentObject() {'
+        return s.replace(a,a+'\n    PartyItemActor source(nx_party ? CarryOwner() : NULL);')
+    if p.name=='content_object.cpp':
+        a='    mSlotIndex = (initWord >> 16) & 3;'
+        s=s.replace(a,a+'\n    if(nx_party && nx_item_actor)mPartyCarrier=item_member();')
+        s=s.replace('GetObjectBySlot(mSlotIndex)->','(mPartyCarrier<nx_party ? CarryOwner() : GetObjectBySlot(mSlotIndex))->')
+        a='    SlotPlayer *collisionObject = mCollisionObject;'
+        s=s.replace(a,a+'\n    PartyItemActor collector(collisionObject);')
+        s=s.replace('u32 storedPower = GetSlotStoredPower(slotIndex);',
+                    'u32 storedPower = item_member()?nx_reserve[item_member()]:GetSlotStoredPower(slotIndex);')
+        return s.replace('        SetSlotPowerAndStartBoxState(slotIndex, power);','''        if(item_member()){
+            nx_reserve[item_member()]=power;
+            StartSoundId(SE_SYS_STOCK_ITEM,NULL);
+        }else SetSlotPowerAndStartBoxState(slotIndex, power);''')
+    if p.name=='sub_screen_panel.cpp':
+        # Reuse the game's course restrictions even if P1 has no reserve.
+        a='u32 SubScreenPanel::IsBoxActive(s32 slot) {'
+        s=s.replace(a,'''u32 SubScreenPanel::IsBoxActive(s32 slot) {
+    return GetSlotStoredPower(slot)!=0 && party_box_enabled(slot);
+}
+static u32 party_box_enabled(s32 slot) {''').replace(
+            'gIsChorotankIntroActive != 0 || GetSlotStoredPower(slot) == 0','gIsChorotankIntroActive != 0')
+        a='    CycleSubBg1ScreenAndPalette();'
+        s=s.replace(a,a+'''
+    if(nx_party){
+        if(slot)return;
+        static unsigned held;
+        unsigned now=0;
+        for(unsigned i=0;i<nx_party;i++){
+            if(!(nx_pads[i]&4096))continue;
+            now|=1u<<i;
+            if((held|nx_dead)&(1u<<i))continue;
+            SlotPlayer *user=(SlotPlayer*)nx_players[i];
+            unsigned power=i?nx_reserve[i]:GetSlotStoredPower(0);
+            if(!power || power>5 || !user || !party_box_enabled(0) ||
+               user->mPaused || !user->AreActionsOpenForKind())continue;
+            Vector pos(user->mPos.x & GetWrapMask(),-0x20000-gViewTop[0],0);
+            PartyItemActor source(user);
+            if(CreateWithStartValues(gStoredPowerCreateKinds[power-1],gStoredPowerCreateParams[power-1],
+                                     &pos,NULL,NULL,NULL)){
+                if(i)nx_reserve[i]=0;
+                else {SetSlotStoredPower(0,0);ResetBoxState(0);}
+                StartSoundId(SE_SYS_STOCK_ITEM_USE,NULL);
+            }
+        }
+        held=now;
+        return;
+    }''')
+        return 'static unsigned party_box_enabled(int);\n'+s
+    if p.name=='slot_player.cpp':
+        s=s.replace('SetSlotPowerAndStartBoxState(mOwnerSlot, 5);',
+                    'if(item_member())nx_reserve[item_member()]=5;else SetSlotPowerAndStartBoxState(mOwnerSlot, 5);')
+    if p.name=='reactive_object.cpp':
+        s=s.replace('slotObject = GetObjectBySlot(slot);',
+                    'slotObject = nx_item_actor ? (SlotPlayer*)nx_item_actor : GetObjectBySlot(slot);')
+        i=s.index('void AddScoreAboveSlotPlayer(')
+        s=s[:i]+s[i:].replace('slotPlayer = GetObjectBySlot(slot);',
+            'slotPlayer = nx_item_actor ? (SlotPlayer*)nx_item_actor : GetObjectBySlot(slot);',1)
+        a='    mPendingReactions |= PENDING_REACTION_GROUND_POUND_DIVE;'
+        s=s.replace(a,'''    if(nx_party && mKindNumber==PROCESS_KIND_KOOPA_TROOPA)
+        mPartyCarrier=(other->mCreationParam>>8)&3;
+'''+a)
     if p.name=='koopa_troopa.cpp':
+        a='void KoopaTroopa::ReactToGroundPoundDive() {'
+        i=s.index(a)
+        s=s[:i]+s[i:].replace('SlotPlayer *object = GetObjectBySlot(mOwnerSlot);',
+            'SlotPlayer *object = CarryOwner();',1).replace('SetSlotPowerAndStartBoxState(mOwnerSlot, 3);',
+            '''if(nx_party && mPartyCarrier && mPartyCarrier<nx_party)nx_reserve[mPartyCarrier]=3;
+            else SetSlotPowerAndStartBoxState(mOwnerSlot, 3);''',1)
         return s.replace('mFacing = GetObjectBySlot(mOwnerSlot)->mFacing;',
                          'mFacing = CarryOwner()->mFacing;')
     if p.name=='reactive_object.cpp':
@@ -389,8 +480,7 @@ SlotPlayer *ReactiveObject::CarryOwner(){
         assert s.count(a)==1
         s='extern "C" unsigned nx_party;\n'+s.replace(a,
             '    player = nx_party ? stomper : GetContactSlotPlayer(collider);')
-        # These score paths only carry the shared DS slot. Route a 1-Up
-        # to the closest active character at the original award position.
+        # Use the collector for pickups and fall back to proximity for position-only awards.
         return 'extern "C" int nx_guest_life(int,int);\n'+s.replace(
             '        AddLifeToSlot(slot);',
             '        if(!nx_guest_life(position->x,position->y))AddLifeToSlot(slot);')
@@ -720,6 +810,7 @@ void SlotPlayer::DrawModel(BOOL drawFlag) {
     if(nx_players[index]==this)nx_players[index]=NULL;''')
         a='BOOL SlotPlayer::AdvanceOnExecute() {'
         s=s.replace(a,a+'''
+    PartyItemActor actor(this);
 #ifndef __aarch64__
     extern int nx_party_y[4];
     if(nx_party)nx_party_y[(mCreationParam>>8)&3]=mPos.y;

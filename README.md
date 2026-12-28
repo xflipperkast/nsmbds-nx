@@ -14,7 +14,7 @@ sdmc:/switch/NSMBDS_NX/
     Party.nxa
 ```
 
-Use your own unmodified USA / Australia A2DE dump. The NRO verifies the 32 MiB ROM on every launch and reads the game assets from it. The ROM stays separate. Keep a backup of any existing saves before testing.
+Use your own unmodified USA / Australia A2DE dump. The NRO verifies the 32 MiB ROM on every launch and reads the game assets from it. The ROM stays separate. The build uses Python Pillow to embed the ROM banner in the NRO. The Homebrew Menu can show the icon without the ROM or a separate image file. Keep a backup of any existing saves before testing.
 
 Hold **R** while launching a game to open full-memory hbmenu. Launch **NSMBDS_NX**. Choose Mario Game, then a new file. After the intro, move right from the starting node and press A to enter World 1-1.
 
@@ -140,6 +140,8 @@ Players can push each other sideways and bounce off teammates when both are out 
 Press **Up** at the same door to follow a teammate. The group moves on when everyone alive is inside, or after five seconds. Regular pipes keep the five-second follow timer. The first flagpole grab or Mega Mushroom pole destruction starts a five-second countdown to the world map.
 
 Guests start small and carry their own power-ups between rooms during the Adventure session. A player who loses a life rejoins small.
+
+Each player has a separate reserve item. Use **SR** on a sideways Joy-Con or the configured reserve button (**ZR** by default) on a full controller. In widescreen, tap the smaller P1 through P4 icons to release an item. Guest reserves last for the Adventure session.
 
 Each player has a separate life count. Press **A** on your own controller to rejoin a surviving teammate after a death. Rejoining requires a remaining life and is disabled during boss fights. If you run out, a teammate clearing the level grants you four lives. Guest lives last for the current Adventure session. The original save format is unchanged.
 

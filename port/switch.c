@@ -218,7 +218,7 @@ static u64 held_buttons(PadState *p){
     if(raw&faces[left][2])b|=HidNpadButton_X;
     if(raw&faces[left][3])b|=HidNpadButton_Y;
     if(raw&HidNpadButton_AnySL)b|=HidNpadButton_L;
-    if(raw&HidNpadButton_AnySR)b|=HidNpadButton_R;
+    if(raw&HidNpadButton_AnySR)b|=HidNpadButton_R|HidNpadButton_AnySR;
     if(raw&(HidNpadButton_Minus|HidNpadButton_Plus))b|=HidNpadButton_Plus;
     HidAnalogStickState stick=padGetStickPos(p,left?0:1);
     int x=left?-stick.y:stick.y,y=left?stick.x:-stick.x;
@@ -265,6 +265,7 @@ static int home_pairing(int max){
         prev=now;
         if(down&2)break;
         if(n>=2 && (down&1)){result=n;break;}
+        audio_frame();
         display_frame(last_pixels);
     }
     party_select=previous;
@@ -312,6 +313,7 @@ static u32 multiplayer(int mode,u32 *order,const uint16_t *faces){
             continue;
         }
         int action=party_step(down,connected);
+        audio_frame();
         display_frame(last_pixels);
         if(action<0)break;
         if(action>0){
@@ -381,7 +383,13 @@ static u32 editor_run(void *data,void *terrain){
     if(action>0)editor_skip=180;
     return action>0?action:0;
 }
+static unsigned reserve_touch;
+static bool reserve_button(u64 buttons){
+    static const u64 item_keys[]={HidNpadButton_ZR,HidNpadButton_StickR,HidNpadButton_StickL};
+    return (buttons&(item_keys[option[ITEM]]|HidNpadButton_AnySR))!=0;
+}
 static u32 input(u32 *touch){
+    reserve_touch=0;
     padUpdate(&pad);
     u64 b=held_buttons(&pad);
     if((b&HidNpadButton_Plus)&&(b&HidNpadButton_Minus))longjmp(quit,1);
@@ -457,10 +465,17 @@ static u32 input(u32 *touch){
         if(x>=0&&x<r.w&&y>=0&&y<r.h)*touch=65536|((x*256/r.w)<<8)|(y*192/r.h);
     }
     if(course_active){
-        static const u64 item_keys[]={HidNpadButton_ZR,HidNpadButton_StickR,HidNpadButton_StickL};
-        if(b&item_keys[option[ITEM]])*touch=65536|(216<<8)|152;
-        if(fullscreen_course() && hidGetTouchScreenStates(&state,1)&&state.count &&
-           state.touches[0].x>=1150 && state.touches[0].y>=590)*touch=65536|(216<<8)|152;
+        unsigned count=(video_snapshot()->party_lives>>24)&7;
+        if(reserve_button(b))reserve_touch=1;
+        if(fullscreen_course() && hidGetTouchScreenStates(&state,1)&&state.count){
+            int x=state.touches[0].x,y=state.touches[0].y;
+            if(count){
+                int first=1272-96*count;
+                if(x>=first && x<1272 && y>=604)reserve_touch|=1u<<((x-first)/96);
+            }else if(x>=1150 && y>=590)reserve_touch=1;
+        }else if((*touch&65536) && ((*touch>>8)&255)>=184 && (*touch&255)>=120)reserve_touch|=1;
+        if(!count && reserve_button(b)) *touch=65536|(216<<8)|152;
+        if(!count && fullscreen_course() && reserve_touch)*touch=65536|(216<<8)|152;
     }else if(b&HidNpadButton_ZR)*touch=65536|(128<<8)|96;
     return keys;
 }
@@ -540,9 +555,12 @@ static u32 service(u32 event,u32 a,u32 b,u32 c){
     case 19:checkpoint_x=a;checkpoint_y=b;return 0;
     case 13:return multiplayer(PARTY_ADVENTURE,p,(const uint16_t*)(uintptr_t)b);
     case 15:
+        ((u32*)p)[0]=(reserve_touch&1)?4096:0;
         for(unsigned i=1;i<b && i<4;i++){
             padUpdate(party_pads[i]);
-            ((u32*)p)[i]=ds_buttons(held_buttons(party_pads[i]));
+            u64 buttons=held_buttons(party_pads[i]);
+            ((u32*)p)[i]=ds_buttons(buttons);
+            if(reserve_button(buttons) || (reserve_touch&(1u<<i)))((u32*)p)[i]|=4096;
         }
         return 0;
     case 0:
@@ -691,7 +709,7 @@ int main(int argc,char **argv){
     if(error[0]){
         trace(error,0);
         consoleInit(NULL);
-        printf("\n  NSMBDS_NX   /   0.1.48\n\n  %s\n\n  Press + to exit.\n",error);
+        printf("\n  NSMBDS_NX   /   0.5.0\n\n  %s\n\n  Press + to exit.\n",error);
         while(appletMainLoop()){padUpdate(&pad);if(padGetButtonsDown(&pad)&HidNpadButton_Plus)break;consoleUpdate(NULL);}
         consoleExit(NULL);
     }

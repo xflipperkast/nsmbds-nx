@@ -15,7 +15,7 @@ typedef struct FrameSnapshot {
     bool scroll1,scroll3,castle_bg,giant;
     uint32_t party_lives;
     uint32_t party_icons;
-    uint8_t life_tiles[2048];
+    uint8_t life_tiles[10944];
     int16_t sprite_x[128];       // signed main-screen coordinates before nine-bit packing
     uint8_t io[0x1070];          // 0x04000000..: both 2D engines' registers (engine B at 0x1000)
     uint8_t palette[0x800];      // 0x05000000

@@ -128,8 +128,8 @@ static void draw_scene(int slot,bool capture){
             GpuVertex v=batch.vertices[6+i];
             v.s*=1280.f/256;v.t*=(split?360.f:720.f)/192;
             v.bright=split?(0x80000000u|(split_eye<<16)):option[STARS]|(option[LIVES]<<1);
-            if(!split && option[LIVES] && f->party_lives){
-                v.bright|=4;
+            if(!split && f->party_lives){
+                v.bright|=16|(option[LIVES]?4:0);
                 v.kind=f->party_lives;
             }
             if(map){
@@ -281,12 +281,12 @@ static void draw_scene(int slot,bool capture){
         scale_screen(slot,batch.top?1:0,&target,sub);
     }
     if(hud && !split){
-        if(f->party_lives && option[LIVES]){
-            const unsigned at=LAYER_BYTES-4096;
+        if(f->party_lives){
+            const unsigned at=LAYER_BYTES;
             u8 *data=(u8*)dkMemBlockGetCpuAddr(upload)+at;
             memcpy(data,f->life_tiles,sizeof f->life_tiles);
             memcpy(data+2048,&f->party_icons,4);
-            dkCmdBufBindStorageBuffer(cmd,DkStage_Fragment,1,dkMemBlockGetGpuAddr(upload)+at,4096);
+            dkCmdBufBindStorageBuffer(cmd,DkStage_Fragment,1,dkMemBlockGetGpuAddr(upload)+at,sizeof f->life_tiles);
         }
         dkCmdBufBarrier(cmd,DkBarrier_Full,DkInvalidateFlags_Image);
         pipeline[1]=&hud_shader;
@@ -294,7 +294,7 @@ static void draw_scene(int slot,bool capture){
         viewport((DkImageRect){0,0,0,1280,720,1});
         bool party=f->party_lives && option[LIVES];
         // The Mega Mushroom destruction meter occupies the same central area.
-        const DkScissor clips[]={{16,0,222,party?246:68},{1072,0,208,68},{1144,592,136,128},
+        const DkScissor clips[]={{16,0,222,party?246:68},{1072,0,208,68},{f->party_lives?888:1144,592,f->party_lives?392:136,128},
                                  {460,4,360,78}};
         const DkScissor map_clips[]={{1016,0,264,84},{352,300,576,387}};
         int n=map?(f->map>=3?2:1):(f->giant?3:4);
@@ -322,7 +322,7 @@ void display_open(void){
         ring[i].geometry=block(sizeof batch.vertices,DkMemBlockFlags_CpuUncached);
         ring[i].texels=block(sizeof batch.pixels,DkMemBlockFlags_CpuUncached);
         ring[i].ui_upload=block(PANEL_W*PANEL_H*4,DkMemBlockFlags_CpuUncached);
-        ring[i].upload=block(LAYER_BYTES,DkMemBlockFlags_CpuUncached);
+        ring[i].upload=block(LAYER_BYTES+sizeof(video_snapshot()->life_tiles),DkMemBlockFlags_CpuUncached);
         ring[i].commands=block(65536,DkMemBlockFlags_CpuUncached);
         DkCmdBufMaker cm;
         dkCmdBufMakerDefaults(&cm,dev);

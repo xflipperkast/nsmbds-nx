@@ -136,6 +136,26 @@ void main(){
         return;
     }
     if((info.z&4u)!=0u && p.x<240.0){result=lifeRow(p,ink);return;}
+    if((info.z&16u)!=0u && p.y>590.0){
+        int count=int((info.w>>24)&7u);
+        int i=int(floor((p.x-1272.0)/96.0))+count;
+        if(i<0 || i>=count)discard;
+        vec2 d=p-vec2(1224-96*(count-1-i),661);
+        if(length(d)>44.0 && !(abs(d.x)<16.0 && d.y>= -58.0 && d.y< -36.0))discard;
+        int power=int(art[513]>>(8*i))&255;
+        result=ink;
+        if(power>0 && power<=5){
+            const int tiles[5]=int[5](0,64,128,256,192);
+            int size=power==4?32:64;
+            ivec2 q=ivec2(floor(d/1.125+float(size)*0.5));
+            if(min(q.x,q.y)>=0 && max(q.x,q.y)<size)
+                result=obj(65+tiles[power-1],q,size/8,10784+32*(power-1),ink);
+        }
+        vec2 label=d+vec2(10,55);
+        if(glyph(10,label*1.6)||glyph(i+1,(label-vec2(12,0))*1.6))result=vec4(1);
+        else if(abs(d.x)<16.0 && d.y< -36.0)result=ink;
+        return;
+    }
     vec2 delta=p-vec2(1208,656);
     if(length(delta)<59.0){
         result=length(delta)<54.0?readSub(ivec2(vec2(216,152)+delta*0.56)):ink;

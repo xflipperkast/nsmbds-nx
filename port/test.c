@@ -287,6 +287,10 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
     if(event==15){
         if(b!=adventure || b>4)_Exit(40);
         unsigned *keys=(unsigned*)a;
+        if(frames>=3430 && getenv("NX_ITEM_TEST")){
+            for(unsigned i=0;i<b;i++)keys[i]=frames==(i%2?3436:3448)?4096:0;
+            return 0;
+        }
         for(unsigned i=1;i<b;i++){
             if(door_test){keys[i]=frames>(door_test==1?3260:3180)?64:0;continue;}
             unsigned start=3180+i*70;
@@ -638,6 +642,10 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
         if(adventure==4 && frames>=3430 && getenv("NX_STOMP_TEST")){
             extern int nx_stomp_probe(unsigned,unsigned);
             int failure=nx_stomp_probe(frames-3430,atoi(getenv("NX_STOMP_TEST"))-1);
+            if(failure)_Exit(failure);
+        }else if(adventure==4 && frames>=3430 && getenv("NX_ITEM_TEST")){
+            extern int nx_item_probe(unsigned);
+            int failure=nx_item_probe(frames-3430);
             if(failure)_Exit(failure);
         }else if(adventure==4 && frames>=3430 && getenv("NX_MEGA_TEST")){
             extern int nx_mega_probe(unsigned,unsigned);

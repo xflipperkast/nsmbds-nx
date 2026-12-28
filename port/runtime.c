@@ -65,6 +65,9 @@ u32 nx_border[2];
 u32 nx_party,nx_skin,nx_pads[4],nx_lives[4],nx_powers[4];
 u32 nx_dead,nx_held,nx_boss,nx_leader;
 extern int gLivesRemaining[];
+extern u8 gSlotStoredPowers[];
+void *nx_item_actor;
+u32 nx_reserve[4];
 void *nx_players[4];
 u32 nx_roster[4]={0,1,2,3},nx_dying[4],nx_mode_step;
 extern const uint16_t nx_faces[];
@@ -73,13 +76,13 @@ unsigned nx_mode(unsigned unused){
     if(n>=2 && n<=4){
         nx_party=n;
         nx_dead=nx_held=nx_leader=0;
-        for(unsigned i=0;i<4;i++){nx_lives[i]=5;nx_powers[i]=0;nx_players[i]=0;nx_dying[i]=0;}
+        for(unsigned i=0;i<4;i++){nx_reserve[i]=0;nx_lives[i]=5;nx_powers[i]=0;nx_players[i]=0;nx_dying[i]=0;}
         return n;
     }
     return 0;
 }
 extern const u8 nx_icons[];
-static u8 life_tiles[2048];
+static u8 life_tiles[10944];
 void nx_hud_data(const void *tiles,const void *palette){
     if(!nx_party)return;
     const u8 *src=tiles;
@@ -87,6 +90,9 @@ void nx_hud_data(const void *tiles,const void *palette){
     memcpy(life_tiles+640,src+114*32,22*32);
     memcpy(life_tiles+1344,nx_icons,608);
     memcpy(life_tiles+1952,palette,32);
+    // Stock item tiles 136..407 and palettes 9..13, after the HUD metadata.
+    memcpy(life_tiles+2080,src+136*32,272*32);
+    memcpy(life_tiles+10784,(const u8*)palette+9*32,5*32);
     memcpy(life_tiles+1984,(const u8*)palette+224,32);
 }
 void nx_title(unsigned addr){
@@ -144,6 +150,10 @@ void nx_frame(void){
     scroll[5]=nx_course && nx_party?nx_party<<24|nx_lives[1]|nx_lives[2]<<8|nx_lives[3]<<16|
         (nx_dead<<27)|(nx_boss<<31)|((gLivesRemaining[0]==0)<<7):0;
     scroll[6]=(u32)life_tiles;
+    if(scroll[5]){
+        life_tiles[2052]=gSlotStoredPowers[0];
+        for(unsigned i=1;i<nx_party;i++)life_tiles[2052+i]=nx_reserve[i];
+    }
     scroll[7]=(gLivesRemaining[0]&127)|(nx_boss<<7);
     scroll[8]=nx_newer|(panel_mode<<1);
     scroll[9]=(u32)panels;

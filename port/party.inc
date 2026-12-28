@@ -117,6 +117,7 @@ extern "C" int nx_guest_life(int x,int y){
     if(!nx_party || !nx_players[0])return 0;
     int nearest=0,best=0x7fffffff;
     for(unsigned i=0;i<nx_party;i++)if(playing(i)){
+        if(nx_item_actor==party_player(i)){nearest=i;break;}
         int d=party_abs(x-party_player(i)->mPos.x)+party_abs(y-party_player(i)->mPos.y);
         if(d<best){best=d;nearest=i;}
     }
@@ -242,6 +243,38 @@ static void party_contacts(SlotPlayer *player,unsigned index){
 }
 #ifndef __aarch64__
 #include "sequence_archive_slot_control.h"
+extern "C" int nx_item_probe(unsigned tick){
+    if(tick==0){
+        SlotPlayer *p=party_player(1);
+        Vector pos=p->mPos;
+        PartyItemActor source(p);
+        party_player(0)->mPower=1;
+        p->mPower=SLOT_PLAYER_STATE_POWER_TINY;
+        ContentObject *item=CreateWithStartValuesAs<ContentObject>(PROCESS_KIND_CONTENT_OBJECT,0,&pos,NULL,NULL,NULL);
+        if(!item || item->mKind!=0 || item->mPartyCarrier!=1)return 201;
+        item->RequestEnd();
+        party_player(0)->mPower=p->mPower=0;
+        for(unsigned i=0;i<4;i++){
+            SlotPlayer *user=party_player(i);
+            unsigned lives=party_lives(i);
+            item=CreateWithStartValuesAs<ContentObject>(PROCESS_KIND_CONTENT_OBJECT,7,&pos,NULL,NULL,NULL);
+            if(!item)return 202;
+            item->mCollisionObject=user;
+            item->mCollisionSlotIndex=0;
+            if(!item->TryGiveToPlayer() || party_lives(i)!=lives+1)return 203+i;
+            user->mPower=user->mRequestedPower=SLOT_PLAYER_STATE_POWER_PROJECTILE;
+            item=CreateWithStartValuesAs<ContentObject>(PROCESS_KIND_CONTENT_OBJECT,9,&pos,NULL,NULL,NULL);
+            if(!item)return 207;
+            item->mCollisionObject=user;
+            item->mCollisionSlotIndex=0;
+            if(!item->TryGiveToPlayer() || (i?nx_reserve[i]:GetSlotStoredPower(0))!=2)return 208+i;
+            user->mPower=user->mRequestedPower=0;
+        }
+    }
+    if(tick==12 && (nx_reserve[1] || !nx_reserve[2] || nx_reserve[3] || !GetSlotStoredPower(0)))return 212;
+    if(tick==24 && (nx_reserve[2] || GetSlotStoredPower(0)))return 213;
+    return 0;
+}
 // Drop the chosen player onto a real Goomba. The other three stay grounded.
 extern "C" int nx_stomp_probe(unsigned tick,unsigned member){
     if(member>=nx_party || !member)return 192;
