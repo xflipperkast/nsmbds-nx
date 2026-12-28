@@ -1,44 +1,110 @@
 # NSMBDS_NX
+[![Switch](https://img.shields.io/badge/Nintendo_Switch-Homebrew-E60012?style=for-the-badge&logo=nintendoswitch&logoColor=white)](#)
+[![Ko-fi](https://img.shields.io/badge/Support_on_Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/flippyy)
 
-Experimental native Nintendo Switch port for single-player, local co-op and Mario vs. Luigi. The game code compiles to AArch64 from the [matching decompilation](decomp/README.md). The Switch host uses libnx and deko3d. There is no DS CPU emulator.
+**New Super Mario Bros. DS, running natively on Nintendo Switch.** Play the campaign in widescreen, bring up to three friends along in Adventure, or build your own courses in the level editor.
 
-## Hardware test
+[Install](#install) · [Controls](#controls-and-settings) · [Multiplayer](#multiplayer) · [Level editor](#level-editor) · [Mods](#mods) · [Build](#build-from-source)
 
-Copy the entire `build/NSMBDS_NX` folder into `switch` on the SD card.
+![Mario chasing a Mega Mushroom in World 1-1 in widescreen](docs/screenshots/vanilla-widescreen.jpg)
+
+<details>
+<summary>More Vanilla screenshots</summary>
+
+| Original title screen | World 1 map |
+| --- | --- |
+| ![New Super Mario Bros. title screen and main menu](docs/screenshots/vanilla-title.jpg) | ![Mario at the first course with the lower DS map alongside](docs/screenshots/vanilla-world-map.jpg) |
+
+</details>
+
+## Install
+
+1. Get `NSMBDS_NX.nro` or [build it from source](#build-from-source).
+2. Rename your unmodified USA or Australia New Super Mario Bros. dump (`A2DE`, 32 MiB) to `nsmb.nds`.
+3. Place both files on your Switch SD card as shown below. Hold **R** while starting a game to open full-memory hbmenu, then launch **NSMBDS_NX**.
 
 ```text
 sdmc:/switch/NSMBDS_NX/
-    NSMBDS_NX.nro
-    nsmb.nds
-    Editor.nxa
-    Party.nxa
+├── NSMBDS_NX.nro
+├── nsmb.nds
+├── Editor.nxa   (optional)
+└── Party.nxa    (optional)
 ```
 
-Use your own unmodified USA / Australia A2DE dump. The NRO verifies the 32 MiB ROM on every launch and reads the game assets from it. The ROM stays separate. The build uses Python Pillow to embed the ROM banner in the NRO. The Homebrew Menu can show the icon without the ROM or a separate image file. Keep a backup of any existing saves before testing.
+The NRO includes the original DS icon. Keep the ROM beside it to play. The optional artwork files add course previews to the editor and character portraits to player selection.
 
-Hold **R** while launching a game to open full-memory hbmenu. Launch **NSMBDS_NX**. Choose Mario Game, then a new file. After the intro, move right from the starting node and press A to enter World 1-1.
+Back up your saves before updating. The port keeps `nsmb.sav`, its previous copy `nsmb.bak`, settings and `NSMBDS_NX.log` beside the NRO. If the game stops, save the log before relaunching.
 
-| Switch input | Action |
+## Controls and settings
+
+| Action | Default control |
 | --- | --- |
-| D-pad or left stick | Move |
-| A, B, X, Y, L, R | Corresponding DS buttons |
-| Plus, Minus | Start, Select |
-| ZL | Open settings. L and R switch tabs. Use directions to select and change values. B or ZL saves and closes |
-| Right stick click | Cycle large top, large bottom, stacked, top only and bottom only |
-| Left stick click | Optional reserve item binding under Controller |
-| Touch the lower DS display | Stylus |
-| ZR | Use the reserve item in levels. Touch the center of the lower display elsewhere |
-| Plus and Minus together | Exit |
+| Move | **D-pad** or **left stick** |
+| Jump | **A** or **B** |
+| Run or throw a fireball | Hold **X** or **Y** to run, tap to shoot as Fire Mario |
+| Use a reserve item | **ZR** on a full controller, **SR** on a sideways Joy-Con, or tap the item |
+| Open Settings | **ZL** |
+| Cycle screen layouts | **Right stick click** |
+| Use the stylus | Tap the lower DS screen. Outside levels, **ZR** taps its center. |
+| Start / Select | **Plus / Minus** |
+| Exit to hbmenu | **Plus + Minus** |
 
-The port writes `nsmb.sav` (8 KiB), a previous-save backup `nsmb.bak`, and `NSMBDS_NX.log` beside the NRO. If the game stops, keep the log before relaunching. Include the last screen you saw and any Switch error code in the test report.
+In Settings, use **L/R** to switch tabs, **Up/Down** to select a setting and **Left/Right** to change it. Press **B** or **ZL** to save and return. Under **Controller**, you can assign the reserve item to either stick click. This replaces that stick’s usual shortcut during levels.
 
-Version 0.1.1 adds stereo sound from the external ROM. When updating from 0.1.0, replace only the NRO and relaunch the game. Check for music on the title screen and sound effects when moving the menu cursor or jumping. If the game stays silent, exit with **Plus and Minus** and check the log for `stereo audio started`, `first nonzero audio submitted` or an `audout` error.
+### Choose how you play
 
-## Level Editor (Vanilla, v0.1.44)
+- **Widescreen** fills the display with the level or world map. **Level HUD** brings lives, Star Coins, progress and reserve items onto the main view.
+- **Shaded room edges** fills the sides of narrow rooms with darkened scenery while keeping the playable area centered.
+- **Layout** lets you enlarge either DS screen, stack both or show just one. Turn off Widescreen to use this layout in levels.
+- **3D scale** ranges from **1× to 8×**. The widescreen world map uses up to **4×** and split screen uses up to **5×**.
+- **Audio** lets you adjust the music and sound effects separately.
 
-Press **X** on the Vanilla title menu or tap the gold pencil button. Choose a slot with the D-pad and use L / R to turn pages. **A** opens the grid, **Plus** plays a saved course and **B** returns to the title. The 11 pages hold 99 courses in total.
+![Display settings with 3D resolution, screen layout and widescreen options](docs/screenshots/display-settings.jpg)
 
-Tap the page counter to cycle through five toolbar pages. Drag a part straight from the toolbar and release it over the grid to place one copy. Tap a part and draw on the grid to paint several copies. The highlighted part stays selected. The preview uses stills from the game's scenery and objects. Play mode runs the native animations, physics and camera.
+## Multiplayer
+
+Choose **Multiplayer** on the title screen. For local play, press **L + R** on each full controller or **SL + SR** on each sideways Joy-Con. If the game shows pairing instructions, open **HOME → Controllers → Change Grip/Order**, then return and press **A** on controller 1.
+
+| Mode | Players | How you play |
+| --- | --- | --- |
+| **Adventure** | 2–4 | Share one camera as you play through the campaign. P1 controls the world map and save file. |
+| **Mario vs. Luigi → Single Switch** | 2 | Play in split screen with P1 on top and P2 below. Each view has its own map and reserve item. |
+| **Mario vs. Luigi → Switch to Switch** | 2 | Play over a local network with one Switch per player. |
+
+| Adventure | Mario vs. Luigi |
+| --- | --- |
+| ![Four players together at the start of World 1-1](docs/screenshots/adventure.jpg) | ![Mario and Luigi competing in two stacked views](docs/screenshots/split-screen.jpg) |
+
+### Adventure
+
+Pick Mario, Luigi, Waluigi or Wario with **Left/Right**. Press **A** to ready up or **B** to change your choice. Once everyone is ready, P1 presses **A** or **Plus** to choose a file. P1 can also press **X** to pair controllers again.
+
+- **Items and lives** belong to each player. A block checks the power of whoever hit it. A 1-Up goes to whoever collects it. Use your own reserve button or tap your numbered icon in widescreen.
+- **Teamwork** lets you bounce off teammates without hurting them. Mega players pass through the group. Kicked or thrown Koopa shells can still hit teammates.
+- **Rejoin** with **A** after losing a life if you have lives left and a teammate is still playing. Rejoining is disabled during boss fights. If you run out, a teammate clearing the course gives you four lives.
+- **Doors and pipes** give you five seconds to follow. Press **Up** at the same door to move on together sooner.
+
+Adventure is experimental. Try a new file first. Guest lives and reserves last for the current session.
+
+<details>
+<summary>Mario vs. Luigi setup and LAN play</summary>
+
+For split screen, pick Mario and Luigi and ready up. P1 presses **A** or **Plus** to choose the rules. Both players update every tick. At 60 FPS, each camera refreshes 30 times per second.
+
+For LAN, use Vanilla with the same build and a local ROM on each Switch. Connect both consoles to the same network with peer communication enabled. Mario hosts and chooses the rules. Luigi joins. Press **B** to cancel a search.
+
+Discovery uses UDP broadcast and gameplay uses TCP, both on port 37219. Settings and touch are disabled during LAN play. Losing the connection restarts the game. LAN still needs testing on two physical consoles.
+
+</details>
+
+## Level editor
+
+Press **X** on the Vanilla title menu or tap the gold pencil. Pick one of 99 slots with the **D-pad** and **L/R**. Press **A** to edit or **Plus** to play a saved course.
+
+Drag a part from the toolbar onto the grid, or tap it once and draw to place several copies. Tap the page counter to browse five pages of tools. Press **Minus** to save, **Plus** to test your draft and **Minus** during play to return to the grid.
+
+<details>
+<summary>Editor controls, room links and block contents</summary>
 
 | While editing | Action |
 | --- | --- |
@@ -72,121 +138,65 @@ Each course has three 20-row rooms, each 48 to 224 columns wide, with 42 Vanilla
 
 Courses live in `Levels/01.nxl` through `Levels/99.nxl` next to the NRO. Saving again keeps the previous version as a `.bak`. Back up this folder with your saves. Custom courses use the installed ROM for scenery and never replace its levels.
 
-For local builds, run `bash port/editor_art.sh` after `bash port/test.sh` to generate `build/NSMBDS_NX/Editor.nxa` from your own Vanilla ROM. Keep this local artwork file beside the NRO. Without it the editor uses simple symbols and flat backgrounds.
+</details>
 
-## Newer DS 1.19 preview
+## Mods (UNTESTED CAN HAVE MANY BUGS)
 
-Start with the unmodified USA `nsmb.nds` next to the NRO. Put the matching USA patch in `Mods/NewerDS.xdelta`. Press **ZL**, use **L / R** to select **Mods**, choose **Newer DS 1.19** or **Vanilla** with **Left / Right** and press **A**. This restarts the running game and discards unsaved progress. **B** cancels. A fresh NRO launch starts vanilla.
+1. Keep the original `nsmb.nds` beside the NRO. Place the USA **Newer DS 1.19** patch at `Mods/NewerDS.xdelta`.
+2. Press **ZL**, switch to **Mods** with **L/R**, choose **Newer DS 1.19** with **Left/Right** and press **A** to restart. Save first or you’ll lose unsaved progress.
+3. To return to the base game, select **Vanilla** or relaunch the NRO.
 
-The port verifies the patch result in memory. It uses `newer.sav` and `newer.bak` for Newer, separate from `nsmb.sav` and `nsmb.bak`. On the world map press **Minus** to see Star Coins, **L / R** to browse visited worlds, **A** to travel and **B** to close.
+### Newer DS 1.19 (USA)
 
-Press **A** at the title prompt to open file select. Choose a slot with **Left / Right** and press **A** to play. **B** returns to the title. An empty slot starts the chase and story card. An existing save resumes on the map.
+![Mario playing Newer DS in widescreen against the autumn hills](docs/screenshots/newer-widescreen.jpg)
 
-On the level intro, press **Minus** (DS Select), choose Mario or Luigi with **Left / Right** and confirm with **A**.
+| Newer DS title screen | World 1 map |
+| --- | --- |
+| ![Newer DS title screen with its main menu](docs/screenshots/newer-title.jpg) | ![Autumn scenery on the Newer DS world map](docs/screenshots/newer-world-map.jpg) |
 
-Version 0.1.38 adds **ZL ? Display ? Shaded room edges** (Off by default). Turn it on with Widescreen to extend and darken the scenery beside narrow rooms in Vanilla and Newer, including small entrances, exits and secret rooms. The playable area stays centered at its original scale.
+- **File select** opens with **A** at the title prompt. Choose a slot with **Left/Right** and press **A** to start.
+- **Character select** opens with **Minus** during the level intro. Choose Mario or Luigi and confirm with **A**.
+- **Star Coins** appear when you press **Minus** on the world map. Browse visited worlds with **L/R**, travel with **A** or close with **B**.
 
-Version 0.1.37 updates Adventure door entry, shared camera zoom and guest power-ups. See the Adventure controls below.
+This preview supports the USA 1.19 patch only. It keeps `newer.sav` and `newer.bak` separate from your Vanilla saves.
 
-Version 0.1.36 fills the sides of narrow widescreen rooms like 1-Tower with shaded extensions of the room's edge tiles. The original playfield stays centered. Wider rooms and wrapping levels keep their existing view.
+## Build from source
 
-Version 0.1.35 reduces underwater rendering work in widescreen at 5Ãƒâ€” through 8Ãƒâ€”. The two animated light patterns draw at screen resolution when they are in front of the 3D scene. Models keep the selected 3D scale.
+On Linux or WSL, install Python 3 with Pillow, Ninja, xdelta3 and [devkitPro’s Switch toolchain](port/README.md#build). Use a devkitA64 compiler with ILP32 support. Put `baserom_nsmb_usa.nds` and `Wario and Waluigi models.xdelta` in `decomp/extract/`, then run this from the repository root.
 
-Version 0.1.34 fixes the missing red flag and unresponsive secret goal in vanilla 1-2. When widescreen activates after a room loads, the game checks for objects that became visible on either side.
+```sh
+bash port/build.sh
+```
 
-Version 0.1.33 extends **Display Ã¢â€ â€™ Widescreen** to world maps. The wide map renders at up to 4Ãƒâ€” (1368 Ãƒâ€” 768) to reduce GPU load. Levels keep your selected 3D scale. Press **Minus** to open World Select, **Left / Right** or **L / R** to browse visited worlds, **A** to travel and **B** to close. Vanilla shows the map in an overlay. Newer keeps its two-screen Star Coin selector.
+The build produces `build/NSMBDS_NX/NSMBDS_NX.nro` and embeds the icon from your dump. Copy the contents of `build/NSMBDS_NX/` to the [SD card folder](#install).
 
-Version 0.1.32 fixes sideways camera jumps in vanilla 1-2. Widescreen framing uses the room edges while the original camera handles temporary scrolling limits.
+<details>
+<summary>Linux test build, optional artwork and source layout</summary>
 
-Version 0.1.31 extends water, lava and poison to the left edge in widescreen and reduces the cost of drawing castle embers at high resolutions.
+Use a host compiler with 32-bit support. Run the tests first, then generate the optional editor and character artwork from your own files.
 
-Version 0.1.30 holds the widescreen camera at room edges until the player moves far enough to scroll. Rooms narrower than the widescreen view are centered. Wrapping courses keep their continuous scrolling.
+```sh
+bash port/test.sh
+bash port/editor_art.sh
+bash port/party_art.sh
+```
 
-Version 0.1.29 adds the course progress bar to the top center of the widescreen Level HUD. The Mega Mushroom meter takes its place while giant. Map reveals are now bounded to the current world, and first arrival in World 2 discards stray pending roads left by older tower clears.
+Set `NSMB_TEST_LAN=1` for the two-process LAN test. See the [build notes](port/README.md) for dependencies and patch locations.
 
-Version 0.1.28 synchronizes terrain and sprites with the 3D camera in the original game and Newer. This fixes objects appearing to slide against the ground while walking.
+| Path | Purpose |
+| --- | --- |
+| `decomp/` | Matching DS source and [original build instructions](decomp/INSTALL.md) |
+| `port/game.py`, `port/adapt.py` | Prepare a private build tree from the DS sources |
+| `port/switch.c`, `port/settings.c` | Switch input, audio output, menus and settings |
+| `port/video/`, `port/display.c` | DS screen rendering and deko3d presentation |
+| `port/adventure.py`, `port/party.inc` | Local campaign co-op |
+| `port/versus.c` | Mario vs. Luigi multiplayer |
+| `port/editor.c` | Custom course editor |
 
-Version 0.1.27 fixes a map travel bug shared by the original game and Newer. Walking to a level could overwrite the exit selector, preventing a tower clear from revealing the next road and offering to save.
+</details>
 
-Version 0.1.26 restores Newer's circular level transitions and corrects the vertical pipe launch in the original World 1 tower.
+## Credits
 
-Version 0.1.25 restores the moving red coins and P-switch palette in 1-3 and enables Newer's extra sound groups. The renderer skips transparent parts of falling leaf textures. The World 1 tower can resume an interrupted road reveal after a recorded normal clear.
+Switch port by xFlippy, based on [tylzars’ New Super Mario Bros. decompilation](https://github.com/tylzars/nsmbds). [Newer Super Mario Bros. DS](https://github.com/Newer-Team/NewerSMBDS) is made by the Newer Team.
 
-Version 0.1.24 adds Hammer Suit throws. Press **Run** to throw, or hold **Up** when throwing for a higher arc. It also corrects the Mega Mushroom reward icon palette and extends water across the widescreen view.
-
-Version 0.1.23 restored the level intro sounds, Newer prize pickups and World 1 leaves. It fixed player colors on room changes, cloud scrolling in 1-1, the three fast falling blocks over spikes in 1-3 and a startup crash in boss rooms.
-
-The port mounts all 3,149 Newer files and their directory table. It loads separate music for file select and the opening. Some custom actors, scene-specific music changes, cutscenes, bosses and menus are still missing. Later levels may be impassable. Use Vanilla for Multiplayer, LAN and Minigames.
-
-The [Newer comparison guide](port/README.md#newer-gameplay-comparison) covers automated room loads, Yoshi coin pickups, the 1-1 vine and the replay into 1-2. Camera updates and course entry timing still differ from the patched ROM.
-
-## Adventure
-
-Choose **Multiplayer > Adventure**. The Switch controller setup opens automatically. Connect two to four controllers. Press L + R on a full controller or SL + SR on each sideways Joy-Con. The character screen shows one card per player.
-
-On Switch firmware 22.1.0, if the overlay loader is running or its status is unavailable, both local modes show pairing instructions. Use **HOME > Controllers > Change Grip/Order**, return to the game and press **A** on controller 1.
-
-- Each player presses **Left / Right** to choose Mario, Luigi, Waluigi or Wario. Choosing another player's unconfirmed character swaps their choices.
-- **A** marks your choice ready. **B** releases it. A disconnected controller loses its ready status.
-- P1 can press **X** to pair controllers again or **B** while unconfirmed to go back. After everyone is ready, P1 presses **A** or **Plus** to choose a file.
-- P1 controls the map and campaign save. The selected character leads on the world map, with teammates following the same path in single file. At a stop, P2 stands behind P1 in a two-player game. Larger groups gather around the node. The lives portrait follows P1. Story scenes keep their original characters.
-
-For local builds, run `bash port/party_art.sh` after `bash port/test.sh`. This renders the four character models to `build/NSMBDS_NX/Party.nxa`. Keep the file beside the NRO. Without it, player cards display the local HUD icons.
-
-The shared camera tracks the active group horizontally and vertically. It widens to show up to 2.5 times the normal span as players separate, holds briefly, then eases back in. Sound effects follow the shared view. Bosses and scripted sections retain their own framing. If the moving screen edge traps a player against a wall, that player loses a life.
-
-Players can push each other sideways and bounce off teammates when both are out of the water. Direct contact does no damage. Mega players pass through teammates, and the Mega music lasts until the last Mega player shrinks. A kicked or thrown Koopa shell can still hurt a teammate.
-
-Press **Up** at the same door to follow a teammate. The group moves on when everyone alive is inside, or after five seconds. Regular pipes keep the five-second follow timer. The first flagpole grab or Mega Mushroom pole destruction starts a five-second countdown to the world map.
-
-Guests start small and carry their own power-ups between rooms during the Adventure session. A player who loses a life rejoins small.
-
-Each player has a separate reserve item. Use **SR** on a sideways Joy-Con or the configured reserve button (**ZR** by default) on a full controller. In widescreen, tap the smaller P1 through P4 icons to release an item. Guest reserves last for the Adventure session.
-
-Each player has a separate life count. Press **A** on your own controller to rejoin a surviving teammate after a death. Rejoining requires a remaining life and is disabled during boss fights. If you run out, a teammate clearing the level grants you four lives. Guest lives last for the current Adventure session. The original save format is unchanged.
-
-This mode is experimental. Use a new file for testing. Power-ups, exits, bosses and scripted scenes still need wider campaign testing.
-
-## Mario vs Luigi
-
-Choose **Multiplayer > Mario vs. Luigi** on the title screen.
-
-- **Single Switch / Split Screen** opens the Switch controller setup for exactly two players. Select Mario and Luigi using the same card controls as Adventure. Once both are ready, P1 presses **A** or **Plus** to continue to the rules. Player 1 is on top and player 2 is below. Each half shows the original stars and lives for both characters, the current player's coin count, the map and the reserve item. The default is three lives. Choosing Endless hides the life icons as in the original game.
-- The game updates both players every tick and alternates cameras, so at 60 FPS each view refreshes 30 times per second. Each 1280Ãƒâ€”360 half shows a 568Ãƒâ€”160 view of the course. The top 32 DS rows supply the HUD, so players can briefly leave the view when jumping from high platforms. Split screen caps the 3D scale at 5Ãƒâ€”. Solo settings are unchanged.
-- **Switch to Switch Ã¢â‚¬â€œ LAN** requires the same build and a local ROM on each Switch. Connect both to the same trusted LAN with peer communication enabled. Select Mario on the host and Luigi on the other Switch. Mario chooses the rules. Discovery uses UDP broadcast and gameplay uses TCP, both on port 37219. B cancels a search. Settings and touch are disabled during LAN play. A dropped connection restarts the game.
-
-The Linux test suite checks both split-screen cameras on all five arenas and a rematch on the first. Set `NSMB_TEST_LAN=1` when running `port/test.sh` to also run two native processes and compare their inputs and camera positions. LAN is experimental and needs testing on two physical consoles.
-
-## Status
-
-Version 0.1.15 adds an original two-button page for Adventure and Mario vs. Luigi, selectable Adventure guests, stacked life counters with the game and patch icons, and the original death animation before rejoining.
-
-Version 0.1.14 adds capped Wario and Waluigi heads, individual lives, manual respawns, player contact and a shared zoom limit in Adventure.
-
-Version 0.1.13 adds the Multiplayer menu and experimental shared-screen Adventure for two to four local players. The build imports Waluigi and Wario model data from the supplied patch. The Switch still loads the original game from the separate unmodified ROM.
-
-Version 0.1.12 keeps the starting castle and repeating hills available together in World 1-1. The deko3d renderer selects the scenery for each pixel so the hills and trees scroll smoothly through both widescreen edges.
-
-Version 0.1.11 restores the original OK button and setting arrows for player one, plus Back on the first course selection. Scrolling sprites retain their full horizontal position in widescreen and split screen, including enemies beyond either edge of the original DS view.
-
-Version 0.1.10 zooms out both split-screen cameras to show the upper platforms and round results. A wider tile buffer keeps the terrain and animated blocks aligned at the edges. Both cameras use the same set of result graphics so the winner banner loads correctly whichever camera is active.
-
-Version 0.1.9 submits terrain, characters and HUD sprites from the same camera together. A respawn fade on one half no longer disables the other player's display.
-
-Version 0.1.7 expands object loading and visibility checks with the widescreen camera. The lives portrait uses the original sprite mask beside the coin count. Star Coins appear beside the timer.
-
-Version 0.1.6 uses deko3d for both DS displays. The Switch build has no software renderer or renderer toggle. In widescreen gameplay the 3D resolution controls polygon detail. The game composites the original 2D artwork separately and draws the reserve item, Star Coins and lives at fixed proportions in Switch screen coordinates. Menus and the world map keep their DS layouts.
-
-Version 0.1.5 adds **Display Ã¢â€ â€™ Level widescreen**. It expands the level view to 342 Ãƒâ€” 192 logical pixels, with a matching 3D projection and wider background layers. It keeps both screens available in menus and on the world map. **Level HUD** brings the reserve item, lives and Star Coins onto the main screen. Tap the reserve item or use the binding in **Controller**. Choosing a stick click overrides its normal shortcut during levels.
-
-The renderer uses three presentation buffers and two sets of upload buffers. The game now supplies row-specific scroll positions for backgrounds and resolves 3D world map paths by their individual node names.
-
-Version 0.1.4 shows locked routes in gray on the lower map. Pausing freezes the active voices of paused sequences. The settings panel stops game time and saves preferences to `NSMBDS_NX.ini` beside the NRO. It offers 1Ãƒâ€” to 8Ãƒâ€” internal 3D resolution (4Ãƒâ€” by default), five layouts, a stacked screen gap, swapped displays, nearest or linear output filtering, FPS in any corner, automatic frame skipping, and master, music and effects volume. FPS counts presented game frames. The output remains 1280Ãƒâ€”720 and 2D layers retain DS detail.
-
-Version 0.1.3 corrected pitch slides for tied sound effects, including jumping and defeating a Piranha Plant.
-
-The log records game ticks, presented frames per second, CPU scene preparation and presentation time in microseconds, and the number of frames with 3D polygons per 300 ticks.
-
-The Linux tests reached World 1-1 and Minigames Ã¢â€ â€™ 1 Player Ã¢â€ â€™ Snowball Slalom. They exercise the draw data and audio mixer. Shader output, performance and mode changes need Switch testing. Other minigames and later levels remain untested. DS Download Play and DS sound capture effects are disabled.
-
-See [port build notes](port/README.md) for the Switch build. The separate [DS build instructions](decomp/INSTALL.md) reproduce the original DS binary.
+This is an unofficial fan project. New Super Mario Bros. and Nintendo DS are trademarks of Nintendo. Use your own USA or Australia ROM dump.
