@@ -133,6 +133,8 @@ for arrival in 1 2 5; do
 done
 NSMB_TOWER_TEST=1 NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 90 ./game "$rom" 6000 2>tower-wide.log
 NSMB_PIPE_TEST=1 timeout 60 ./game "$rom" 3300 2>pipe.log
+NSMB_PIPE_TEST=underground NSMB_BATCH_TEST=1 timeout 60 ./game "$rom" 3300 2>pipe-dual.log
+NSMB_PIPE_TEST=underground NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 3300 2>pipe-wide.log
 NSMB_ALIGN_TEST=1 NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 3300 2>align.log
 NSMB_SECRET_TEST=1 timeout 60 ./game "$rom" 3300 2>secret.log
 NSMB_SECRET_TEST=1 NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 3300 2>secret-wide.log

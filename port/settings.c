@@ -120,8 +120,24 @@ static void box(int x,int y,int w,int h,int r,uint32_t c){
 #include <switch.h>
 #include <ft2build.h>
 #include FT_FREETYPE_H
+#include FT_GLYPH_H
 static FT_Library library;
 static FT_Face face;
+// Outlined labels draw the same characters six times. Keep owned glyphs
+// across passes and selection changes, bounded independently of menu use.
+static struct { unsigned key; FT_Glyph glyph; } glyphs[512];
+static FT_BitmapGlyph label_glyph(int size,unsigned char ch){
+    unsigned key=(unsigned)size*256+ch;
+    unsigned i=(size*71u+ch)%512;
+    if(!glyphs[i].glyph || glyphs[i].key!=key){
+        FT_Glyph glyph;
+        if(FT_Load_Char(face,ch,FT_LOAD_RENDER) || FT_Get_Glyph(face->glyph,&glyph))return NULL;
+        if(glyphs[i].glyph)FT_Done_Glyph(glyphs[i].glyph);
+        glyphs[i].key=key;
+        glyphs[i].glyph=glyph;
+    }
+    return (FT_BitmapGlyph)glyphs[i].glyph;
+}
 static bool shared;
 void settings_open(void){
     PlFontData data;
@@ -130,6 +146,10 @@ void settings_open(void){
        !FT_Init_FreeType(&library))FT_New_Memory_Face(library,data.address,data.size,0,&face);
 }
 void settings_close(void){
+    for(unsigned i=0;i<512;i++)if(glyphs[i].glyph){
+        FT_Done_Glyph(glyphs[i].glyph);
+        glyphs[i].glyph=NULL;
+    }
     if(face)FT_Done_Face(face);
     if(library)FT_Done_FreeType(library);
     if(shared)plExit();
@@ -139,20 +159,23 @@ static void label(int x,int y,int size,uint32_t c,const char *s,bool center){
     FT_Set_Pixel_Sizes(face,0,size);
     if(center){
         int w=0;
-        for(const char *p=s;*p;p++)if(!FT_Load_Char(face,*p,FT_LOAD_DEFAULT))w+=face->glyph->advance.x>>6;
+        for(const char *p=s;*p;p++){
+            FT_BitmapGlyph g=label_glyph(size,*p);
+            if(g)w+=g->root.advance.x>>16;
+        }
         x-=w/2;
     }
     for(;*s;s++){
-        if(FT_Load_Char(face,*s,FT_LOAD_RENDER))continue;
-        FT_GlyphSlot g=face->glyph;
+        FT_BitmapGlyph g=label_glyph(size,*s);
+        if(!g)continue;
         for(int j=0;j<(int)g->bitmap.rows;j++)for(int i=0;i<(int)g->bitmap.width;i++){
-            int u=x+g->bitmap_left+i,v=y-g->bitmap_top+j;
+            int u=x+g->left+i,v=y-g->top+j;
             if((unsigned)u>=PANEL_W || (unsigned)v>=PANEL_H)continue;
             int a=g->bitmap.buffer[j*g->bitmap.pitch+i];
             uint8_t *d=(uint8_t*)&surface[v*PANEL_W+u];
             for(int k=0;k<3;k++)d[k]=(d[k]*(255-a)+((c>>(24-k*8))&255)*a+127)/255;
         }
-        x+=g->advance.x>>6;
+        x+=g->root.advance.x>>16;
     }
 }
 #else

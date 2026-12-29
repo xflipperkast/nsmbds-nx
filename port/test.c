@@ -452,6 +452,12 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
             // Tower runs are on the 2D level card at the usual map sample.
             if(!edit_test && gpu_enabled && ((!mini && !vs_test && (frames==240 || (frames==2340 && !nx_tower_test) || frames==3420)) ||
                                (mini && startup && frames==1200)) && !gpu_frame)_Exit(10);
+            if(pipe_test==2 && frames==3300){
+                extern int gCurrentFlatItemIndex;
+                // The underground entrance puts engine A on the lower DS screen.
+                if(!b || gCurrentFlatItemIndex!=2 || (IO32(0x304)&0x8000) ||
+                   !gpu_frame || batch.top!=wide_course || batch.width!=(wide_course?342:256))_Exit(140);
+            }
             if(gpu_frame){
                 if(wide_course && batch.top && batch.width!=(split_course?SPLIT_WIDTH:342))_Exit(13);
                 if(wide_course && batch.top && b)check_wide_sprites();
@@ -931,7 +937,8 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
             }
             return (wide_course<<16)|(frames>=2730?16|((frames%60<25)?1:0):0);
         }
-        if(pipe_test && frames>2500)return frames>=2980 && frames<3050?128:0;
+        if(pipe_test==2 && frames==2950)nx_test_x=-1; // Use the real destination entry.
+        if(pipe_test && frames>2500)return (wide_course<<16)|(frames>=2980 && frames<3050?128:0);
         if(adventure && frames<240)return frames>=210 && frames<=214?128:0;
         if(adventure && frames>=3040)return wide_course<<16;
         if(adventure && frames>2640 && frames<2780)return 16;
@@ -992,7 +999,11 @@ int main(int argc,char**argv){
             default:return 125;
         }
     }
-    if(pipe_test){
+    if(pipe_test && !strcmp(getenv("NSMB_PIPE_TEST"),"underground")){
+        pipe_test=2;
+        nx_test_room=0;nx_test_entry=0;
+        nx_test_x=2360;nx_test_y=416;
+    }else if(pipe_test){
         nx_test_room=14;nx_test_entry=0;
         nx_test_x=280;nx_test_y=1240;
     }

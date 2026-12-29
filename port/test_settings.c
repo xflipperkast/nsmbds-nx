@@ -2,6 +2,12 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+// Multiplayer replaces the scene, so every pixel must be opaque.
+static void check_party_panel(uint32_t *panel){
+ memset(panel,0,PANEL_W*PANEL_H*sizeof *panel);
+ settings_draw(panel);
+ for(int i=0;i<PANEL_W*PANEL_H;i++)assert((panel[i]>>24)==255);
+}
 // Run in a private scratch directory so the test cannot overwrite real preferences.
 int main(void){
  static uint32_t panel[PANEL_W*PANEL_H];
@@ -18,13 +24,15 @@ int main(void){
     assert(!party_step(keys,all) && party_select.who[0]==1);
     for(int i=0;i<n;i++)keys[i]=1;
     assert(!party_step(keys,all) && party_select.ready==all);
-    settings_draw(panel);
+    check_party_panel(panel);
     assert(!party_step(keys,all&~2u) && !(party_select.ready&2));
     assert(!party_step(keys,all));
     assert(party_step(keys,all)==1);
     keys[0]=2;
     assert(!party_step(keys,all) && !(party_select.ready&1));
     assert(party_step(keys,all)==-1);
+    party_select=(PartySelect){.mode=PARTY_PAIRING,.count=n};
+    check_party_panel(panel);
  }
  party_select.mode=0;
  for(int i=0;i<5;i++){

@@ -349,7 +349,7 @@ static void overlay(int slot){
         if(editor_active || (!menu && editor_title))editor_draw(bitmap);
         else settings_draw(bitmap);
         DkImageRect r={0,0,0,1280,720,1};
-        composite(slot,bitmap,720,r,r,true);
+        composite(slot,bitmap,720,r,r,!party_select.mode);
         return;
     }
     unsigned hint=fullscreen_map() && map_active>=2?(map_active==2?1:2):0;
@@ -390,8 +390,22 @@ void display_frame(const void*pixels){
     dkCmdBufClear(cmd);
     (void)pixels;
     bool capture=!menu && (video_snapshot()->io[0x67]&128);
-    draw_scene(slot,capture);
-    if(menu||editor_title||editor_active||option[FPS]||fullscreen_map())overlay(slot);
+    // Both multiplayer menus cover the entire screen. The panel image stays
+    // resident between frames, even as the swapchain rotates.
+    static PartySelect drawn;
+    if(menu && party_select.mode){
+        if(memcmp(&drawn,&party_select,sizeof drawn)){
+            overlay(slot);
+            drawn=party_select;
+        }else{
+            DkImageRect r={0,0,0,PANEL_W,PANEL_H,1};
+            dkCmdBufBlitImage(cmd,&panel,&r,&view[slot],&r,0,255);
+        }
+    }else{
+        drawn.mode=0;
+        draw_scene(slot,capture);
+        if(menu||editor_title||editor_active||option[FPS]||fullscreen_map())overlay(slot);
+    }
     dkQueueSubmitCommands(queue,dkCmdBufFinishList(cmd));
     dkQueueSignalFence(queue,&entry->fence,true);
     entry->submitted=true;

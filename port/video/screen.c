@@ -15,8 +15,10 @@ const uint32_t g_vram_bank_offset[9]={0,0x20000,0x40000,0x60000,0x80000,0x90000,
 const uint32_t g_vram_bank_size[9]={0x20000,0x20000,0x20000,0x20000,0x10000,0x4000,0x4000,0x8000,0x4000};
 uint8_t *g_vram_banks=(uint8_t*)0x86800000u;
 static FrameSnapshot frame;
+static bool in_course;
 const uint16_t *split_tiles;
 void video_lines(unsigned course,const uint32_t *scroll){
+    in_course=course!=0;
     frame.map=scroll[11];
     frame.border=course?scroll[12]:0;
     frame.newer_mode=scroll[8];
@@ -103,6 +105,10 @@ void video_command(uint32_t addr,uint32_t v){
 uint32_t *video_frame(void){
     gx3d_vblank();
     memcpy(frame.io,(void*)0x84000000,sizeof frame.io);
+    // Some pipes move gameplay to the lower DS screen. Keep engine A visible
+    // in widescreen without changing the game's own screen and input routing.
+    if(in_course && wide_course && !split_course && !(frame.io[0x67]&128))
+        frame.io[0x305]|=0x80;
     memcpy(frame.palette,(void*)0x85000000,sizeof frame.palette);
     memcpy(frame.oam,(void*)0x87000000,sizeof frame.oam);
     memcpy(frame.vramcnt,frame.io+0x240,10);
