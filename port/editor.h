@@ -13,6 +13,27 @@ typedef struct {
  } Room;
 typedef struct { Room rooms[3]; } Level;
 enum { QBASE=64,BBASE=96,CONTENTS=12 };
+// Keep the original art indices and saved block contents stable.
+enum { BEFORE_EXTRA=BBASE+CONTENTS-1,
+#define PART(id,name,kind,param) id,
+#include "editor_parts.inc"
+#undef PART
+       PART_END, EXTRA=PARAGOOMBA };
+// Per-placement variants occupy unused grid bytes, outside the toolbar
+// and art tables. Existing Pokeys and balls retain their original sizes.
+enum { POKEY_TWO=176, POKEY_NINE=POKEY_TWO+7, GIANT_BALL=184 };
+static inline int pokey_height(int id){
+    return id==POKEY?6:id>=POKEY_TWO && id<=POKEY_NINE?id-POKEY_TWO+2:0;
+}
+static inline bool sized_enemy(int id){
+    return pokey_height(id) || id==IRON_BALL || id==GIANT_BALL;
+}
+static inline int enemy_variant(int id,int choice){
+    return pokey_height(id)?(choice==4?POKEY:POKEY_TWO+choice):(choice?GIANT_BALL:IRON_BALL);
+}
+static inline bool pipe_part(int id){return id==PIPE || id==UNDERPIPE || (id>=RED_PIPE && id<PART_END);}
+static inline bool boss_part(int id){return id>=BOWSER && id<PART_END;}
+static inline int pipe_color(int id){return id>=RED_PIPE && id<BOWSER?(id-RED_PIPE+1)%3:0;}
 extern const char *const contents[];
 int base_tool(int id);
 int block_content(int id);

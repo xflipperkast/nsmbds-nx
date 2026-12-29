@@ -99,7 +99,7 @@ extern "C" void nx_title_reset(),nx_title_frame(unsigned);
     if p.name=='frame_counter.cpp' and 'BOOL TryLoadCourseTables(' in s:
         a='    if (flatIndex < 185 && gCourseTableFileIds[flatIndex] != FILE_TABLE_ENTRY_END_FILE_ID) {'
         assert a in s
-        s='extern "C" unsigned nx_custom,nx_level[];\nextern "C" void nx_load_area(unsigned);\n'+s.replace(a,'''    if(nx_custom){nx_load_area(flatIndex);courseFileData=(CourseFileTableEntry*)nx_level;}
+        s='extern "C" unsigned nx_custom,nx_level[];\nextern "C" void nx_load_area(unsigned);\n'+s.replace(a,'''    if(nx_custom && (unsigned)flatIndex<3){nx_load_area(flatIndex);courseFileData=(CourseFileTableEntry*)nx_level;}
     else '''+a)
     if str(p)=='src/main/course_entries.cpp':
         a='u32 StopSeqAndRequestEntryFadeOut(void) {'
@@ -114,7 +114,7 @@ extern "C" void nx_title_reset(),nx_title_frame(unsigned);
     if p.name=='rect_records.cpp' and 'u32 TryLoadIndexedFile(' in s:
         a='u32 TryLoadIndexedFile(u32 index, void *destination) {'
         s='extern "C" unsigned nx_custom,nx_terrain[];\n'+s.replace(a,a+'''
-    if(nx_custom){
+    if(nx_custom && index<3){
         for(int i=0;i<4096;i++)((unsigned*)destination)[i]=nx_terrain[i];
         return 1;
     }''')
@@ -801,6 +801,13 @@ extern "C" void nx_newer_physics(bool luigi){
         s=s.replace(a,inc+'\n'+Path(__file__).with_name('newer_motion.inc').read_text()+'\n'+a+'''
     if(nx_newer)return new NxMovement();''')
     if p.name=='course_table.cpp':
+        # The port links every overlay. Custom rooms can preload actors
+        # from different DS banks, and explicitly place roaming blocks.
+        s='extern "C" unsigned nx_custom;\n'+s
+        s=s.replace('if (lookupRecord->mRequiredCourseByte != 0 &&',
+            'if (!(nx_custom && (unsigned)flatIndex<3) && lookupRecord->mRequiredCourseByte != 0 &&')
+        s=s.replace('if (mappedId == 0x45 || mappedId == 0x105)',
+            'if (!(nx_custom && (unsigned)flatIndex<3) && (mappedId == 0x45 || mappedId == 0x105))')
         # A movement controller can be a child's only reference in a room.
         a='        seenFlags[entryCursor->mKindIndex] = 1;'
         s='extern "C" unsigned nx_newer;\n'+s.replace(a,'''        if(nx_newer && entryCursor->mKindIndex==324){

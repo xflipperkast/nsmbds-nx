@@ -227,7 +227,19 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
         r->theme=edit_test-1;
         if(getenv("NX_LINK")){
             int kind=atoi(getenv("NX_LINK"));
-            if(kind==1){r->grid[16][2]=UNDERPIPE;r->sy=15;}
+            if(sized_enemy(kind)){
+                r->grid[pokey_height(kind)?18:15][9]=kind;
+            }else if(kind>=EXTRA && kind<PART_END){
+                if(boss_part(kind)){r->grid[16][2]=kind;r->sy=15;}
+                else{
+                    int y=pipe_part(kind)?16:kind>=WATER_LINE?15:
+                        kind==FLYING_BLOCK || kind==BIG_THWOMP || kind==SWOOP || kind==BIG_SWOOP || kind==LAKITU?13:
+                        kind==IRON_BALL || kind==FIRE_PLANT || kind==PLANT || kind==SPIKE || kind==SHARK || kind==BASS || kind==BIG_FISH || kind==BOO || kind==BLOOPER || kind==AMP?15:18;
+                    r->grid[y][9]=kind;
+                    if(kind==SWOOP || kind==BIG_SWOOP)r->grid[y-1][9]=STONE;
+                    if(kind==SKEETER)r->grid[16][1]=WATER_LINE;
+                }
+            }else if(kind==1){r->grid[16][2]=UNDERPIPE;r->sy=15;}
             if(kind==2)r->grid[18][2]=VINE;
             if(kind==4){r->grid[18][6]=CHECKPOINT;memset(r->grid[19]+10,0,10);}
             if(kind==3){r->grid[18][6]=CHECKPOINT;r->grid[18][10]=CHECKPOINT;}
@@ -238,7 +250,7 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
                 r->grid[18][10+w]=kind==6?RAMP_B:GENTLE_B;
             }
             if(kind>=PICKUP && kind<=LIFT_X)r->grid[18][6]=kind;
-            if(kind>=64)r->grid[14][2]=kind;
+            if(kind>=64 && kind<EXTRA)r->grid[14][2]=kind;
             if(kind==QBASE+3 || kind==BBASE+3){
                 for(int y=6;y<19;y++)r->grid[y][9]=STONE;
             }
@@ -252,7 +264,11 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
         }
         if(getenv("NX_EDIT_ITEMS")){
             for(int id=GROUND;id<=PIPE;id++)r->grid[13][id+3]=id;
-            for(int id=GOOMBA;id<=STARCOIN;id++)if(id!=FISH)r->grid[18][12+(id-GOOMBA)*4]=id;
+            for(int id=GOOMBA;id<=STARCOIN;id++)r->grid[18][12+(id-GOOMBA)*4]=id;
+            r->grid[16][7]=GOOMBA_PIPE;
+            r->grid[12][10]=SWOOP;
+            r->grid[11][10]=STONE;
+            r->grid[18][11]=POKEY;
         }
         if(level_build(&edit_level,(void*)0x98000000u,(void*)b,(void*)c))_Exit(152);
         fprintf(stderr,"custom start %d at %u\n",edit_test,frames);
@@ -553,6 +569,19 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
             if(frames%60==0)fprintf(stderr,"custom %d %u %u %d %d\n",edit_active,frames,b,gSlotViewCenterPos[1]/4096,-gSlotViewCenterPos[2]/4096);
             if(getenv("NX_LINK")){
                 int kind=atoi(getenv("NX_LINK"));
+                if((kind>=EXTRA && kind<PART_END) || sized_enemy(kind)){
+                    extern int gCurrentFlatItemIndex;
+                    static const int arenas[]={19,15,42,64,86,105,127,150,172,175,62};
+                    if(frames>=limit)_Exit(!b || (boss_part(kind) &&
+                        gCurrentFlatItemIndex!=arenas[kind-BOWSER])?164:0);
+                    if(!boss_part(kind))return 0;
+                    if(getenv("NX_EDIT_ART") && frames==500){
+                        // Skip the approach to the bridge and the wall-jump shaft for portraits.
+                        if(kind==CHEEPSKIPPER){nx_test_x=512;nx_test_y=272;}
+                        if(kind==THUNDER){nx_test_x=528;nx_test_y=192;}
+                    }
+                    return gCurrentFlatItemIndex?16|(frames%65<24):128;
+                }
                 if(kind==PICK_STAR || kind==QBASE+3 || kind==BBASE+3){
                     extern short gInvincibleTimers[];
                     static int peak,shades,previous=-1;

@@ -91,6 +91,61 @@ int main(int argc,char **argv){
         scroll=19;editor_draw(pixels);scroll=0;
         key(1024);key(1);
     }
+    // Every visible page, controller selection and quick slot resolves to
+    // a real tool. Saved block contents must not appear as tools.
+    int seen[PART_END]={0};
+    for(int t=0;t<TABS;t++)for(int j=0;j<category_count(t);j++){
+        tool=categories[t].ids[j];
+        assert(tool<PART_END && tools[tool] && !seen[tool]++);
+        key(1024);assert(tab==t && choice==j);
+        key(1);assert(mode==BUILD && tool==categories[t].ids[j]);
+    }
+    for(int i=0;i<TOOL_COUNT;i++)assert(seen[bar_tool(i)] && bar_index(bar_tool(i))==i);
+    tool=GOOMBA;key(1024);key(8192);assert(choice==15);key(4096);
+    key(256);assert(tab==3);key(256);assert(tab==4);key(16);key(1);
+    assert(tool==JUNIOR);
+    level_new(&draft);cx=12;cy=18;key(1);
+    assert(course.grid[16][12]==JUNIOR && !level_build(&draft,rom,data,terrain));
+    uint8_t *e=(uint8_t*)data+data[10]+60;
+    assert(e[9]==2 && e[10]==7 && e[11]==1 && e[12]==2);
+    tool=RED_PIPE;key(1);cx++;tool=GOOMBA;key(1);
+    assert(course.grid[16][12]==RED_GOOMBA && !level_build(&draft,rom,data,terrain));
+    uint16_t *spawn=(uint16_t*)((uint8_t*)data+data[12])+6;
+    assert(spawn[0]==287 && spawn[4]==0);
+    tool=BOMB;key(1);assert(course.grid[16][12]==RED_BOMB);
+    assert(!level_build(&draft,rom,data,terrain) && spawn[4]==16);
+    key(4096);assert(course.grid[16][12]==RED_GOOMBA);
+    key(2);assert(!course.grid[16][12]);
+    key(1024);
+    editor_step(0,0,875,115,true,data,terrain);
+    editor_step(0,0,60,190,true,data,terrain);
+    assert(mode==BUILD && tool==BOWSER);
+    tool=PICK_STAR;key(1024);
+    int gold_pixels=0;
+    for(int i=0;i<PANEL_W*PANEL_H;i++)gold_pixels+=pixels[i]==color(0xffd423ff);
+    assert(gold_pixels>100);key(2);
+    // Resize one enemy without changing its neighbor or the toolbar.
+    level_new(&draft);cx=10;cy=18;tool=POKEY;key(1);
+    cx=14;key(1);cy=15;key(65536);
+    assert(mode==ENEMY_SIZE && choice==4 && cy==18);
+    key(16);key(2);assert(course.grid[18][14]==POKEY);
+    for(int n=2;n<=9;n++){
+        key(65536);
+        editor_step(0,0,395+(n-2)*70,480,true,data,terrain);
+        key(1);
+        assert(pokey_height(course.grid[18][14])==n && course.grid[18][10]==POKEY);
+        assert(!level_build(&draft,rom,data,terrain));
+        assert(spawn[0]==136 && spawn[4]==4 && spawn[6]==136 && spawn[10]==n-2);
+    }
+    cx=18;tool=IRON_BALL;key(1);key(1);
+    assert(mode==ENEMY_SIZE && choice==0);
+    key(16);key(1);assert(course.grid[18][18]==GIANT_BALL);
+    key(4096);assert(course.grid[18][18]==IRON_BALL);
+    key(8192);assert(course.grid[18][18]==GIANT_BALL);
+    assert(!level_build(&draft,rom,data,terrain) && spawn[12]==115 && spawn[16]==257);
+    tool=MOVE_TOOL;key(1);cx=22;key(1);
+    assert(course.grid[18][22]==GIANT_BALL && !course.grid[18][18]);
+    top_row=0;scroll=23;editor_draw(pixels);scroll=0;top_row=6;
     draft=old;
     // Coin slots are shared across rooms, including after a save and reload.
     for(area=0;area<3;area++){
@@ -102,6 +157,8 @@ int main(int argc,char **argv){
         assert(actors[0]==235 && actors[4]==area*256);
     }
     area=0;cx=18;key(1);assert(!course.grid[12][18]);
+    course.grid[16][34]=GOLD_BOMB;course.grid[16][40]=BOWSER;
+    course.grid[18][27]=GIANT_BALL;course.grid[18][29]=POKEY_NINE;
     assert(level_write(1,&draft));
     Level saved;
     assert(level_read(1,&saved)==1 && !memcmp(&saved,&draft,sizeof saved));

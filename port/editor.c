@@ -5,7 +5,7 @@
 #include <errno.h>
 
 // FAT indices in the verified USA ROM. Only copy scenery, lighting and audio
-// settings. Never import events, exits, actors or campaign progress.
+// settings. Boss entrances use the complete native encounter in a separate room.
 #define DAY 0x59bbfaff
 #define DARK 0x384867ff
 #define DUSK 0xb26979ff
@@ -33,15 +33,28 @@ const char *const tools[]={"Eraser","Ground","Stone","Brick","? Coin","? Power",
  "Goomba","Green Koopa","Red Koopa","Bob-omb","Spring","Hammer Bro","Fire Bro","Boomerang Bro",
  "Dry Bones","Thwomp","Cheep Cheep","Star Coin","Start","Goal","Warp pipe","Sky vine","Checkpoint","Pink flowers","Blue flowers","Bush","Small bush","Mushrooms","Fence","Multi brick","Star brick",
  "Move","Slope /","Slope \\","Gentle /","Gentle \\","Soil","Edging","Ledge","Garden","Cap L","Cap R",
- "Mushroom","Fire Flower","Super Star","1-Up","Mini","Shell","Mega","Lift up","Lift across","End L","End R"};
+ "Mushroom","Fire Flower","Super Star","1-Up","Mini","Shell","Mega","Lift up","Lift across","End L","End R",
+#define PART(id,name,kind,param) [id]=name,
+#include "editor_parts.inc"
+#undef PART
+};
+static const struct { unsigned short kind,param; } extra[]={
+#define PART(id,name,kind,param) [id-EXTRA]={kind,param},
+#include "editor_parts.inc"
+#undef PART
+};
 const char *const contents[]={"Coin","Mushroom / Fire","Fire Flower","Super Star","1-Up","Mini Mushroom","Mega Mushroom","Blue Shell","Five coins","Vine","Multi-coin","Empty brick"};
 static const int codes[]={2,0,9,1,7,25,5,11,26,10,4,15};
 int base_tool(int id){
+    if(pokey_height(id))return POKEY;
+    if(id==GIANT_BALL)return IRON_BALL;
+    if(id>=EXTRA)return id;
     if(id>=BBASE)return BRICK;
     if(id>=QBASE)return QUESTION;
     return id;
 }
 int block_content(int id){
+    if(id>=EXTRA)return -1;
     if(id>=BBASE)return id-BBASE;
     if(id>=QBASE)return id-QBASE;
     return id==QUESTION?0:id==POWER?1:id==BRICK?11:id==MULTI?10:id==STARBRICK?3:-1;
@@ -53,11 +66,11 @@ int part_width(int id){
     if(id==LIFT_Y || id==LIFT_X || id==LEDGE)return 3;
     if(id==RAMP_A || id==RAMP_B)return 1;
     if(id==GENTLE_A || id==GENTLE_B || id==DECOR)return 2;
-    return id==PIPE || id==UNDERPIPE || (id>=FLOWER && id<=FENCE)?2:1;
+    return pipe_part(id) || (id>=FLOWER && id<=FENCE)?2:1;
 }
 int part_height(int id){
     if(id==DECOR)return 2;
-    if(id==PIPE || id==UNDERPIPE)return 3;
+    if(pipe_part(id))return 3;
     return id>=FLOWER && id<=SMALLBUSH?2:1;
 }
 void room_new(Room *l,int area){
@@ -73,7 +86,7 @@ static bool room_valid(const Room *l){
        l->sy>=ROWS || l->gx>=l->width || l->gy>=ROWS || !l->timer || l->timer>9 || l->power>5)return false;
     for(int y=0;y<ROWS;y++)for(int x=0;x<COLS;x++){
         int id=l->grid[y][x];
-        if((id<TOOLS && id!=START && id!=GOAL && id!=MOVE_TOOL) || (id>=QBASE && id<QBASE+CONTENTS-1) ||
+        if(sized_enemy(id) || (id>=EXTRA && id<PART_END) || (id<TOOLS && id!=START && id!=GOAL && id!=MOVE_TOOL) || (id>=QBASE && id<QBASE+CONTENTS-1) ||
            (id>=BBASE && id<BBASE+CONTENTS))continue;
         return false;
     }
@@ -181,7 +194,8 @@ const char *level_area(const Level *level,int area,const uint8_t *rom,void *cour
         actor(&a,316,-3,0,2953488930u);
         actor(&a,317,-2,0,26146);
     }
-    int warps=0,vines=0,checks=0;
+    int liquid=0,skeeters=0;
+    int bosses=0,warps=0,vines=0,checks=0;
     uint8_t *overrides=buf+8192;
     static const int tile[]={0,0,61,44,37,30,20,53};
     static const int sprite[]={148,149,149,28,33,59,157,158,53,36,31,235};
@@ -191,7 +205,24 @@ const char *level_area(const Level *level,int area,const uint8_t *rom,void *cour
         if((uint8_t*)d-(uint8_t*)terrain>COURSE_BYTES-32)return "Too many separate blocks";
         if(area && x>=l->gx && x<=l->gx+1 && y>=l->gy-3 && y<=l->gy)return "Leave space for the return pipe";
         if(((uint8_t*)a-buf-off)/12>=192)return "Limit of 192 actors";
-        if(id>=QBASE || id==MULTI || id==STARBRICK){
+        // The native build links all overlays. Keep the template banks
+        // intact and let the course loader preload each placed actor.
+        if(sized_enemy(id)){
+            int height=pokey_height(id);
+            int index=(height?POKEY:IRON_BALL)-EXTRA;
+            actor(&a,id==GIANT_BALL?115:extra[index].kind,x,y,height?(unsigned)(height-2):extra[index].param);
+        }else if(id>=EXTRA && !pipe_part(id)){
+            unsigned param=extra[id-EXTRA].param;
+            if(id>=WATER_LINE && id<=POISON_LINE){
+                if(liquid)return "Use one liquid level per room";
+                liquid=id;
+                param<<=16;
+            }
+            if(id==SKEETER)skeeters++;
+            if((id==SWOOP || id==BIG_SWOOP) && (!y || !l->grid[y-1][x]))
+                return "Place Swoop below a solid ceiling";
+            actor(&a,extra[id-EXTRA].kind,x,y,param);
+        }else if((id>=QBASE && id<EXTRA) || id==MULTI || id==STARBRICK){
             int k=block_content(id);
             if(k<0 || k>=CONTENTS)return "Unknown block";
             int brick=base_tool(id)==BRICK || id==MULTI || id==STARBRICK;
@@ -229,15 +260,8 @@ const char *level_area(const Level *level,int area,const uint8_t *rom,void *cour
             rect(&d,4096+scenery[id-FLOWER],x,y,part_width(id),part_height(id));
         }else if(id>=GOOMBA && id<=STARCOIN){
             if(id==STARCOIN && ++stars>3)return "Limit of three Star Coins";
-            if(id==BOMB)t[13][4]=1;
-            if(id>=HAMMER && id<=BOOMERANG)t[13][2]=1;
-            if(id==DRY || id==THWOMP || id==FISH){
-                int bank=id==FISH?4:3;
-                if(t[13][0]!=1 && t[13][0]!=bank)return "Fish and fortress enemies need separate courses";
-                t[13][0]=bank;
-            }
             actor(&a,sprite[id-GOOMBA],x,y,id==RED?1:id==STARCOIN?(stars-1)<<8:0);
-        }else if(id==PIPE || id==UNDERPIPE){
+        }else if(pipe_part(id)){
             if(x+1>=l->width || y+2>=ROWS)return "Pipe needs two columns and three rows";
             for(int dy=0;dy<3;dy++)for(int dx=0;dx<2;dx++){
                 int u=x+dx,v=y+dy;
@@ -246,8 +270,22 @@ const char *level_area(const Level *level,int area,const uint8_t *rom,void *cour
                    (!area && u>=l->gx-1 && u<=l->gx+13 && v>=l->gy-9 && v<=l->gy))
                     return "Clear a 2 x 3 space for each pipe";
             }
-            rect(&d,53,x,y,2,3);
-            if(id==UNDERPIPE){
+            static const int pipes[]={53,109,111};
+            rect(&d,pipes[pipe_color(id)],x,y,2,3);
+            if(boss_part(id)){
+                if(area || ++bosses>1)return "Use one boss pipe in Main";
+                rect(&d,102,x,y,2,2);
+                // Enter the actual world/course/area so native boss effects
+                // and audio resolve against the correct room index.
+                unsigned dest=extra[id-EXTRA].param;
+                uint8_t *e=t[5]+60;
+                entrance(e,x,y,3,dest&15,table(rom,extra[id-EXTRA].kind,5)[8],3);
+                e[10]=(dest>>4)&15;
+                e[11]=dest>>8;
+            }else if(id>=GOOMBA_PIPE){
+                if(y<2 || l->grid[y-1][x] || l->grid[y-1][x+1])return "Clear the mouth of the pipe";
+                actor(&a,extra[id-EXTRA].kind,x,y-(id>=PLANT_PIPE),extra[id-EXTRA].param);
+            }else if(id==UNDERPIPE){
                 if(area || ++warps>1)return "Place one underground warp pipe in the main room";
                 rect(&d,102,x,y,2,2);
                 entrance(t[5]+20,x,y,1,2,0,3);
@@ -259,6 +297,7 @@ const char *level_area(const Level *level,int area,const uint8_t *rom,void *cour
             x+=w-1;
         }
     }
+    if(skeeters && liquid!=WATER_LINE)return "Add Water level from Tools for Skeeter";
     // The row under a slope carries the native slope continuation flag.
     // Write it last so the next row of painted ground cannot cover it.
     for(int y=0;y<ROWS-1;y++)for(int x=0;x<l->width;x++){

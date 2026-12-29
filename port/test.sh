@@ -46,6 +46,13 @@ for theme in {1..42}; do
     grep -q 'custom exit' "editor-$theme.log"
 done
 NX_EDIT_TEST=1 NX_EDIT_ITEMS=1 NSMB_BATCH_TEST=1 timeout 30 ./game "$rom" 540 2>editor-items.log
+# Render every extended part, including transitions into the native boss arenas.
+for id in {108..173} {176..184}; do
+    end=540
+    if (( id>=163 )); then end=800; fi
+    if (( id==169 )); then end=1140; fi # Monty Tank's second particle manager
+    NX_EDIT_TEST=1 NX_LINK=$id NSMB_BATCH_TEST=1 timeout 30 ./game "$rom" "$end" 2>"editor-extra-$id.log"
+done
 for star in 46 67 99; do
     NX_EDIT_TEST=1 NX_LINK=$star NSMB_BATCH_TEST=1 timeout 30 ./game "$rom" 1380 2>"star-$star.log"
 done

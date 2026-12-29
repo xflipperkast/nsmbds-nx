@@ -31,7 +31,7 @@ sdmc:/switch/NSMBDS_NX/
 └── Party.nxa    (optional)
 ```
 
-The NRO includes the original DS icon. Keep the ROM beside it to play. The optional artwork files add course previews to the editor and character portraits to player selection.
+The NRO includes the original DS icon. Keep the ROM beside it to play. The optional artwork files add course previews to the editor and character portraits to player selection. Update Editor.nxa with the NRO to see the new enemy and boss thumbnails.
 
 Back up your saves before updating. The port keeps `nsmb.sav`, its previous copy `nsmb.bak`, settings and `NSMBDS_NX.log` beside the NRO. If the game stops, save the log before relaunching.
 
@@ -101,7 +101,7 @@ Discovery uses UDP broadcast and gameplay uses TCP, both on port 37219. Settings
 
 Press **X** on the Vanilla title menu or tap the gold pencil. Pick one of 99 slots with the **D-pad** and **L/R**. Press **A** to edit or **Plus** to play a saved course.
 
-Drag a part from the toolbar onto the grid, or tap it once and draw to place several copies. Tap the page counter to browse five pages of tools. Press **Minus** to save, **Plus** to test your draft and **Minus** during play to return to the grid.
+Drag a part from the toolbar onto the grid, or tap it once and draw to place several copies. Press **X** for the 121-part picker. Tap a category or use **L/R** to switch tabs and **ZL/ZR** to change pages. The quick toolbar has 11 pages. Press **Minus** to save, **Plus** to test your draft and **Minus** during play to return to the grid.
 
 <details>
 <summary>Editor controls, room links and block contents</summary>
@@ -110,7 +110,7 @@ Drag a part from the toolbar onto the grid, or tap it once and draw to place sev
 | --- | --- |
 | D-pad or left stick | Move the cursor |
 | Right stick left / right | Scroll 16 columns |
-| Click right stick | Edit block contents, link a pipe or open a destination room |
+| Click right stick | Resize Pokey or Spike Ball, edit block contents, link a pipe or open a destination room |
 | Click left stick or tap Exit | Return to the title. Unsaved drafts offer Save and exit, Exit without saving or Keep editing |
 | A / B | Paint / erase. Hold while moving to draw a line |
 | Touch | Drag on the grid to paint, or on the bar below it to scroll |
@@ -128,9 +128,13 @@ During play, press **Minus** to return to the draft. The editor displays the gri
 - Page 5 includes seven loose power-ups and two moving lifts. Lifts are three tiles wide and travel four tiles up or to the right. Leave space for their paths.
 - Loose Super Stars bounce and can be collected on contact. Stars from blocks and loose Stars use the same invincibility timer and cycling colors.
 
-Each course has three 20-row rooms, each 48 to 224 columns wide, with 42 Vanilla scenery presets. Use **Y → Room** and left or right to edit Main, Underground or Cloud. Changing width repositions the goal. Leave two clear tiles for the player, a clear pole and a flat exit runway. The engine cannot load Cheep Cheeps together with Dry Bones or Thwomps in one room.
+Each course has three 20-row rooms, each 48 to 224 columns wide, with 42 Vanilla scenery presets. Use **Y → Room** and left or right to edit Main, Underground or Cloud. Changing width repositions the goal. Leave two clear tiles for the player, a clear pole and a flat exit runway. Custom rooms can mix enemies from different DS sprite sets.
 
-- A regular Pipe is solid until linked. In Main, point to any part of it and click the right stick or tap the bottom-left tool name to connect it to Underground and edit that room. Pipes fit a 2 × 3 space and slide up over the floor when placed. Erase any part to remove the whole pipe.
+- **Enemies** has 50 enemy and hazard choices across four pages. Hang Swoops beneath solid tiles. For Skeeter, place **Tools > Water level**. Water, lava and poison each set a surface across the room, so use one liquid per room.
+- To resize an enemy, point at it and **click the right stick** or tap the tool name. Choose **2 to 9 segments** for Pokey or **Small / Giant** for Spike Ball. Use the D-pad or tap a choice to preview it. Press **A** to apply or **B** to cancel. Each placement keeps its size when moved or saved.
+- **Pipes** offers green, red and gold pipes. Choose a Goomba, Bob-omb or Piranha pipe directly, or paint that enemy onto a solid pipe. Leave the mouth clear. Enemy pipes keep their color when you change the enemy.
+- **Bosses** has 11 encounters, including Bowser, Bowser Jr., Dry Bowser and the final duo. Place one boss pipe in Main and press Down on it during play. Each fight has its own arena. Underground and Cloud are still available.
+- A regular green Pipe is solid until linked. In Main, point to any part of it and click the right stick or tap the bottom-left tool name to connect it to Underground and edit that room. Pipes fit a 2 × 3 space and slide up over the floor when placed. Erase any part to remove the whole pipe.
 - In Main, place one **Warp pipe** for Underground and one **Sky vine** for Cloud. Leave the vine column clear. Press Down on the pipe or climb the vine to travel. In either bonus room, move the return pipe with Goal and press Down on it to return.
 - Press **A** again with the matching tool selected to open a placed link or edit a block. For a block, choose a reward and press **A** to confirm. **B** cancels.
 - Place up to three Star Coins across the whole course. Flowers, bushes, decorative mushrooms and fences use the Grassland and Hills tilesets.

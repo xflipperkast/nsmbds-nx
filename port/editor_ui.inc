@@ -2,7 +2,33 @@
 #include "editor_art.h"
 #include <stdlib.h>
 static Art *art;
+static Part enemy_art[PART_END-EXTRA];
 static int top_row;
+enum { BAR=11, PAGE_SIZE=15, TOOL_COUNT=TOOLS+PART_END-EXTRA };
+static int bar_index(int id){return id<TOOLS?id:id-EXTRA+TOOLS;}
+static int bar_tool(int index){
+    index=(index+TOOL_COUNT)%TOOL_COUNT;
+    return index<TOOLS?index:index-TOOLS+EXTRA;
+}
+typedef struct { const char *name; uint32_t color; unsigned char ids[56]; } Category;
+static const Category categories[]={
+    {"Terrain",0x6ad7ffff,{GROUND,STONE,RAMP_A,RAMP_B,GENTLE_A,GENTLE_B,FILL,EDGE,LEDGE,CAP_A,CAP_B,END_A,END_B,
+        FLOWER,BLUEFLOWER,BUSH,SMALLBUSH,MUSHDECOR,FENCE,DECOR,255}},
+    {"Items",0xff9adfff,{COIN,STARCOIN,QUESTION,POWER,BRICK,MULTI,STARBRICK,PICKUP,PICK_FIRE,PICK_STAR,PICK_LIFE,PICK_MINI,PICK_SHELL,PICK_MEGA,FLYING_BLOCK,255}},
+    {"Enemies",0xa2e765ff,{GOOMBA,PARAGOOMBA,MINIGOOMBA,GREEN,RED,PARA_GREEN,PARA_RED,BOMB,SPINY,CEILING_SPINY,BUZZY,SPIKE_TOP,WIGGLER,POKEY,CHAIN,
+        HAMMER,FIRE,BOOMERANG,SLEDGE,DRY,BIG_DRY,THWOMP,BIG_THWOMP,WHOMP,BOO,SWOOP,CROW,LAKITU,FIRE_SNAKE,FIREBAR,
+        FISH,BLOOPER,BIG_FISH,SHARK,BASS,SKEETER,SPIDER,WALLET,PUMPKIN,SPIKE,CANNON,BULLET,BUBBLE,PLANT,GIANT_PLANT,FIRE_PLANT,BIG_FIRE_PLANT,BIG_SWOOP,AMP,IRON_BALL,255}},
+    {"Pipes",0x6de4caff,{PIPE,RED_PIPE,GOLD_PIPE,UNDERPIPE,GOOMBA_PIPE,RED_GOOMBA,GOLD_GOOMBA,BOMB_PIPE,RED_BOMB,GOLD_BOMB,PLANT_PIPE,RED_PLANT,GOLD_PLANT,255}},
+    {"Bosses",0xff937aff,{BOWSER,JUNIOR,MUMMY,CHEEPSKIPPER,MEGA_GOOMBA,PETEY,MONTY,THUNDER,DRY_BOWSER,DUO,JR_SHELL,255}},
+    {"Tools",0xffdb55ff,{MOVE_TOOL,START,GOAL,CHECKPOINT,VINE,SPRING,LIFT_Y,LIFT_X,WATER_LINE,LAVA_LINE,POISON_LINE,EMPTY,255}}
+};
+enum { TABS=sizeof categories/sizeof *categories };
+static int tab;
+static int category_count(int i){
+    int n=0;
+    while(categories[i].ids[n]!=255)n++;
+    return n;
+}
 static void load_art(void){
     if(art)return;
     FILE *f=fopen(ART_FILE,"rb");
@@ -11,9 +37,11 @@ static void load_art(void){
     if(art && (fread(art,sizeof *art,1,f)!=1 || art->version!=ART_VERSION)){
         free(art);art=NULL;
     }
+    // Older packs end after the scenery. They still work with text badges.
+    if(art && fread(enemy_art,sizeof enemy_art,1,f)!=1)memset(enemy_art,0,sizeof enemy_art);
     fclose(f);
 }
-enum { LIBRARY, BUILD, PALETTE, OPTIONS, DISCARD, RESET, COPY, CONTENT, EXIT_EDITOR };
+enum { LIBRARY, BUILD, PALETTE, OPTIONS, DISCARD, RESET, COPY, CONTENT, ENEMY_SIZE, EXIT_EDITOR };
 enum { GX=16,GY=86,CELL=40,VISIBLE=28,HIGH=14,STEPS=40 };
 bool editor_title,editor_active,editor_playing;
 static Level draft,history[STEPS],cards[9];
@@ -27,6 +55,22 @@ static int anchor(int *x,int *y){
     for(int v=*y>2?*y-2:0;v<=*y;v++)for(int u=*x>2?*x-2:0;u<=*x;u++){
         int id=course.grid[v][u];
         if(id && u+part_width(id)>*x && v+part_height(id)>*y){*x=u;*y=v;return id;}
+    }
+    return EMPTY;
+}
+// The grid stores the base tile. Allow editing from any visible segment
+// while giving a separate part under the cursor priority.
+static int enemy_at(int *x,int *y){
+    int id=anchor(x,y);
+    if(id)return id;
+    for(int v=*y;v<ROWS && v<=*y+8;v++){
+        for(int u=*x-1;u<=*x+1;u++){
+            if(u<0 || u>=course.width)continue;
+            int cell=course.grid[v][u];
+            if((u==*x && v-*y<pokey_height(cell)) || (cell==GIANT_BALL && v-*y<3)){
+                *x=u;*y=v;return cell;
+            }
+        }
     }
     return EMPTY;
 }
@@ -90,14 +134,24 @@ static int play_level(void *data,void *terrain){
     return draft.rooms[0].power+1;
 }
 static void paint(int id){
-    if(area && (id==UNDERPIPE || id==VINE || id==CHECKPOINT)){
+    if(area && (boss_part(id) || id==UNDERPIPE || id==VINE || id==CHECKPOINT)){
         notice="Place links and checkpoints in Main. Move the return pipe with Goal.";return;
     }
     if(id==START){course.sx=cx;course.sy=cy;}
     else if(id==GOAL){course.gx=cx;course.gy=cy;}
     else{
-        int w=part_width(id),h=part_height(id);
         int x=cx,y=cy;
+        if(pipe_part(id) || id==GOOMBA || id==BOMB || id==PLANT || id==FIRE_PLANT){
+            int ax=x,ay=y,old=anchor(&ax,&ay);
+            if(pipe_part(old)){
+                if(!pipe_part(id)){
+                    if(old==UNDERPIPE || boss_part(old)){notice="Erase the linked pipe first";return;}
+                    id=(id==GOOMBA?GOOMBA_PIPE:id==BOMB?BOMB_PIPE:PLANT_PIPE)+pipe_color(old);
+                }
+                x=ax;y=ay;
+            }
+        }
+        int w=part_width(id),h=part_height(id);
         if(x+w>course.width)x=course.width-w;
         if(h>1 || id==CHECKPOINT || id==LIFT_Y || id==LIFT_X || (id>=RAMP_A && id<=GENTLE_B)){
             if(y+h>ROWS)y=ROWS-h;
@@ -116,7 +170,7 @@ static void paint(int id){
                 if(area && u>=course.gx && u<=course.gx+1 && v>=course.gy-3 && v<=course.gy){
                     notice="Move the return pipe with Goal first";return;
                 }
-                if((id==PIPE || id==UNDERPIPE) &&
+                if(pipe_part(id) &&
                    ((u==course.sx && v>=course.sy-1 && v<=course.sy) ||
                     (!area && u>=course.gx-1 && u<=course.gx+13 && v>=course.gy-9 && v<=course.gy))){
                     notice="Keep the pipe away from Start and the goal runway";return;
@@ -128,14 +182,29 @@ static void paint(int id){
             int old=course.grid[v][u];
             if(!old || u+part_width(old)<=x || v+part_height(old)<=y)continue;
             if(id==EMPTY){x=u;y=v;goto erase;}
-            if(u==x && v==y && (old==id || (old==PIPE && id==UNDERPIPE) ||
-               (old==UNDERPIPE && id==PIPE)))continue;
+            if(u==x && v==y && (old==id || (pipe_part(old) && pipe_part(id))))continue;
             if(w>1 || h>1 || part_width(old)>1 || part_height(old)>1){
                 notice="Part overlaps another object. B erases the entire part.";return;
             }
         }
 erase:
         if(course.grid[y][x]==id)return;
+        if(id>=WATER_LINE && id<=POISON_LINE){
+            for(int j=0;j<ROWS;j++)for(int i=0;i<course.width;i++){
+                int cell=course.grid[j][i];
+                if((j!=y || i!=x) && cell>=WATER_LINE && cell<=POISON_LINE){
+                    notice="Move or erase the existing liquid level first";return;
+                }
+            }
+        }
+        if(boss_part(id)){
+            for(int j=0;j<ROWS;j++)for(int i=0;i<course.width;i++){
+                int cell=course.grid[j][i];
+                if((j!=y || i!=x) && boss_part(cell)){
+                    notice="Use one boss pipe in Main";return;
+                }
+            }
+        }
         if(id==UNDERPIPE || id==VINE || id==CHECKPOINT || id==STARCOIN){
             int count=0;
             for(int i=0;i<3;i++)for(int j=0;j<ROWS;j++)for(int k=0;k<draft.rooms[i].width;k++)
@@ -246,6 +315,19 @@ int editor_step(unsigned down,unsigned held,int tx,int ty,bool tap,void *data,vo
         }
         return 0;
     }
+    if(mode==ENEMY_SIZE){
+        int id=course.grid[cy][cx],n=pokey_height(id)?8:2;
+        if(tap && ty>=450 && ty<522 && tx>=360 && tx<920)choice=(tx-360)*n/560;
+        if(tap && ty>=544 && ty<610 && tx>=360 && tx<920)down|=tx<640?2:1;
+        choice=(choice+n+dx-dy)%n;
+        if(down&2)mode=BUILD;
+        else if(down&(1|65536)){
+            int next=enemy_variant(id,choice);
+            if(next!=id){course.grid[cy][cx]=next;remember();}
+            mode=BUILD;
+        }
+        return 0;
+    }
     if(mode==CONTENT){
         int id=course.grid[cy][cx];
         bool brick=base_tool(id)==BRICK || id==MULTI || id==STARBRICK;
@@ -263,12 +345,19 @@ int editor_step(unsigned down,unsigned held,int tx,int ty,bool tap,void *data,vo
         return 0;
     }
     if(mode==PALETTE){
-        choice=(choice+TOOLS+dx+dy*7)%TOOLS;
-        if(tap && tx>=52 && tx<1228 && ty>=124 && ty<556){
-            int id=(ty-124)/54*7+(tx-52)/168;
-            if(id<TOOLS){choice=id;down|=1;}
+        int next=shoulder;
+        if(tap && ty>=84 && ty<150 && tx>=40 && tx<1240)next=(tx-40)/200-tab;
+        if(next){tab=(tab+TABS+next)%TABS;choice=0;}
+        int n=category_count(tab),pages=(n+PAGE_SIZE-1)/PAGE_SIZE;
+        int skip=!!(down&8192)-!!(down&4096);
+        if(tap && ty>=566 && ty<630 && tx>=420 && tx<860)skip=tx<640?-1:1;
+        if(skip)choice=((choice/PAGE_SIZE+pages+skip)%pages)*PAGE_SIZE;
+        choice=(choice+n+dx+dy*5)%n;
+        if(tap && tx>=40 && tx<1240 && ty>=165 && ty<555){
+            int index=choice/PAGE_SIZE*PAGE_SIZE+(ty-165)/130*5+(tx-40)/240;
+            if(index<n){choice=index;down|=1;}
         }
-        if(down&1)tool=choice;
+        if(down&1)tool=categories[tab].ids[choice];
         if(down&(1|2|1024))mode=BUILD;
         return 0;
     }
@@ -296,11 +385,11 @@ int editor_step(unsigned down,unsigned held,int tx,int ty,bool tap,void *data,vo
     if(tap && ty<80){
         if(tx<196)down|=2048;
         else if(tx<1076){
-            tool=tool/11*11+(tx-196)/80;
+            tool=bar_tool(bar_index(tool)/BAR*BAR+(tx-196)/80);
             from_bar=true;drop=stroke=false;
             return 0;
         }
-        else if(tx<1150)tool=(tool+11)%TOOLS;
+        else if(tx<1150)tool=bar_tool(bar_index(tool)+BAR);
         else down|=1024;
     }else if(tap && tx>=1150 && ty>=86 && ty<646){
         static const unsigned actions[]={2048,4096,8192,0,4,8};
@@ -310,14 +399,21 @@ int editor_step(unsigned down,unsigned held,int tx,int ty,bool tap,void *data,vo
     if(!(held&3) && tx<0)stroke=false;
     // A on an existing matching tool reopens its settings. Keep drawing
     // strokes separate so holding A across a row never opens a menu.
-    int px=cx,py=cy,under=anchor(&px,&py);
-    bool same=(under==PIPE || under==UNDERPIPE || under==VINE) && under==tool;
+    int px=cx,py=cy,under=enemy_at(&px,&py);
+    bool same=(pipe_part(under) || under==VINE) && under==tool;
+    if(sized_enemy(under) && base_tool(under)==tool)same=true;
     if(block_content(under)>=0 && block_content(tool)>=0){
         bool was_brick=base_tool(under)==BRICK || under==MULTI || under==STARBRICK;
         bool is_brick=tool==BRICK || tool==MULTI || tool==STARBRICK;
         same=was_brick==is_brick;
     }
     if((down&65536) || ((down&1) && same) || (tap && ty>=650 && tx<270)){
+        if(sized_enemy(under)){
+            cx=px;cy=py;focus();stroke=false;
+            choice=pokey_height(under)?pokey_height(under)-2:under==GIANT_BALL;
+            mode=ENEMY_SIZE;
+            return 0;
+        }
         int ax=cx,ay=cy;
         int part_id=anchor(&ax,&ay);
         if(area && cx>=course.gx && cx<=course.gx+1 && cy>=course.gy-2 && cy<=course.gy){
@@ -325,6 +421,11 @@ int editor_step(unsigned down,unsigned held,int tx,int ty,bool tap,void *data,vo
             switch_room(0);
             for(int y=0;y<ROWS;y++)for(int x=0;x<course.width;x++)if(course.grid[y][x]==link){cx=x;cy=y;focus();}
             return 0;
+        }
+        if(pipe_part(part_id) && part_id!=UNDERPIPE && (part_id!=PIPE || area)){
+            tab= boss_part(part_id)?4:3;
+            for(int j=0;j<category_count(tab);j++)if(categories[tab].ids[j]==part_id)choice=j;
+            mode=PALETTE;cx=ax;cy=ay;return 0;
         }
         if(!area && (part_id==PIPE || part_id==UNDERPIPE || part_id==VINE)){
             if(part_id==PIPE){
@@ -337,11 +438,15 @@ int editor_step(unsigned down,unsigned held,int tx,int ty,bool tap,void *data,vo
             return 0;
         }
         int k=block_content(course.grid[cy][cx]);
-        if(k<0)notice="Point to a question block or brick to select its contents";
+        if(k<0)notice="Point to a block, pipe, vine, Pokey or Spike Ball to edit it";
         else{mode=CONTENT;choice=k;}
         return 0;
     }
-    if(down&1024){mode=PALETTE;choice=tool;stroke=false;return 0;}
+    if(down&1024){
+        for(int i=0;i<TABS;i++)for(int j=0;j<category_count(i);j++)
+            if(categories[i].ids[j]==tool){tab=i;choice=j;}
+        mode=PALETTE;stroke=false;return 0;
+    }
     if(down&2048){mode=OPTIONS;row=0;stroke=false;return 0;}
     if(down&4){store_level();return 0;}
     if(down&8)return play_level(data,terrain);
@@ -350,7 +455,7 @@ int editor_step(unsigned down,unsigned held,int tx,int ty,bool tap,void *data,vo
         if(next>=0 && next<=total){current=next;draft=history[current];dirty=true;focus();}
         stroke=false;return 0;
     }
-    if(shoulder)tool=(tool+TOOLS+shoulder)%TOOLS;
+    if(shoulder)tool=bar_tool(bar_index(tool)+shoulder);
     if(from_bar){
         drop=tx>=GX && tx<GX+VISIBLE*CELL && ty>=GY && ty<GY+HIGH*CELL;
         if(drop){cx=scroll+(tx-GX)/CELL;cy=top_row+(ty-GY)/CELL;}
@@ -454,15 +559,33 @@ void editor_draw(uint32_t *pixels){
                 landscape(l->theme,x+16,y+52,332,80,0);
                 for(int v=0;v<ROWS;v++)for(int u=0;u<l->width;u++){
                     int id=l->grid[v][u];
-                    if(id)box(x+16+u*332/l->width,y+52+v*4,(332+l->width-1)/l->width,4,0,paint_color[base_tool(id)]);
+                    if(id)box(x+16+u*332/l->width,y+52+v*4,(332+l->width-1)/l->width,4,0,id>=EXTRA?(pipe_part(id)?0x23ba76ff:0xf16342ff):paint_color[base_tool(id)]);
                 }
                 box(x+16+l->gx*332/l->width,y+58,3,68,0,paper);
             }else label(x+182,y+106,45,ink,status[i]?"!":"+",true);
         }
         label(640,653,24,paper,mode==COPY?"A   Save in empty slot       B   Cancel":"A   Create or edit        +   Play        B   Title screen",true);
     }else{
-        canvas();
-        if(mode==CONTENT){
+        if(mode!=PALETTE)canvas();
+        if(mode==ENEMY_SIZE){
+            int id=course.grid[cy][cx],n=pokey_height(id)?8:2;
+            button(305,95,670,535,paper);
+            label(640,147,30,ink,n==8?"Pokey height":"Spike Ball size",true);
+            box(360,169,560,218,16,0x354968ff);
+            draw_enemy(640,375,enemy_variant(id,choice),21,false);
+            if(n==8)snprintf(text,sizeof text,"%d segments",choice+2);
+            else snprintf(text,sizeof text,"%s",choice?"Giant":"Small");
+            label(640,427,25,ink,text,true);
+            for(int i=0;i<n;i++){
+                int w=560/n,x=360+w*i;
+                box(x+3,450,w-6,70,12,choice==i?gold:0xeadcbfff);
+                if(n==8)snprintf(text,sizeof text,"%d",i+2);
+                else snprintf(text,sizeof text,"%s",i?"Giant":"Small");
+                label(x+w/2,494,23,ink,text,true);
+            }
+            button(360,544,270,64,0xe9dcc3ff);label(495,583,22,ink,"B   Cancel",true);
+            button(650,544,270,64,gold);label(785,583,22,ink,"A   Apply",true);
+        }else if(mode==CONTENT){
             button(125,94,1030,494,paper);
             int id=course.grid[cy][cx];
             bool brick=base_tool(id)==BRICK || id==MULTI || id==STARBRICK;
@@ -474,14 +597,44 @@ void editor_draw(uint32_t *pixels){
             }
             label(640,551,20,ink,"A   Apply       B   Cancel",true);
         }else if(mode==PALETTE){
-            button(35,78,1210,536,paper);
-            label(640,112,23,ink,"Choose a tool",true);
-            for(int i=0;i<TOOLS;i++){
-                int x=52+(i%7)*168,y=124+i/7*54;
-                box(x,y,164,50,10,choice==i?gold:0xefe3c6ff);
-                part(x+5,y+5,i,39,false);label(x+47,y+31,14,ink,tools[i],false);
+            const Category *group=&categories[tab];
+            int n=category_count(tab),page=choice/PAGE_SIZE,pages=(n+PAGE_SIZE-1)/PAGE_SIZE;
+            box(0,0,1280,720,0,0x182940ff);
+            label(40,54,30,paper,"Parts",false);
+            label(947,50,21,paper,"L / R    Change category",false);
+            for(int i=0;i<TABS;i++){
+                int x=40+200*i;
+                box(x,84,191,65,21,i==tab?categories[i].color:0x354968ff);
+                box(x+22,139,147,5,2,categories[i].color);
+                snprintf(text,sizeof text,"%s  %d",categories[i].name,category_count(i));
+                label(x+95,124,21,i==tab?ink:paper,text,true);
             }
-            label(640,587,20,ink,"A   Select      B   Back",true);
+            for(int i=0;i<PAGE_SIZE && page*PAGE_SIZE+i<n;i++){
+                int j=page*PAGE_SIZE+i,id=group->ids[j];
+                int x=40+i%5*240,y=165+i/5*130;
+                box(x,y,230,120,18,j==choice?gold:0x394b68ff);
+                box(x+5,y+5,220,110,14,j==choice?0xffefb5ff:paper);
+                part(x+82,y+11,id,66,false);
+                label(x+115,y+104,strlen(tools[id])>14?18:20,ink,tools[id],true);
+            }
+            if(pages>1){
+                box(420,566,440,59,23,0x354968ff);
+                snprintf(text,sizeof text,"ZL   <       %d / %d       >   ZR",page+1,pages);
+                label(640,603,22,paper,text,true);
+            }
+            int pick=group->ids[choice];
+            const char *hint=boss_part(pick)?"Place in Main. Press Down to enter the boss arena.":
+                sized_enemy(pick)?"Place it, then click the right stick to change its size.":
+                pick==SWOOP || pick==BIG_SWOOP?"Hang from a ceiling. Place a solid tile just above it.":
+                pick==SKEETER?"Place a Water level marker in this room for Skeeter.":
+                pick>=WATER_LINE && pick<=POISON_LINE?"Sets the surface height across the room. One liquid per room.":
+                pick>=GOOMBA_PIPE?"Place on the floor with space above the pipe.":
+                pick==PIPE?"Press A again on the pipe to link Underground.":
+                pick==UNDERPIPE?"Press Down on the pipe to travel underground.":
+                pick==GOOMBA || pick==BOMB || pick==PLANT || pick==FIRE_PLANT?"Paint onto a solid pipe to add this enemy." :
+                tab==2?"Tap an enemy to select it. Use ZL and ZR for more enemies.":"Choose a part, then tap or press A to place it.";
+            label(640,655,21,group->color,hint,true);
+            label(640,700,22,paper,"A   Select        B   Back",true);
         }else if(mode==OPTIONS){
             button(280,76,720,578,paper);
             label(640,116,24,ink,"Course settings",true);
