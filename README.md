@@ -188,8 +188,8 @@ Each course has three 20-row rooms, each 48 to 224 columns wide, with 42 Vanilla
 
 ## Mods
 
-> **Experimental.** Newer DS support is untested. Save your progress before switching games.
-
+> **Experimental.** Newer DS support is tested to 3-2 (bugs further expected). Save your progress before switching games.
+Download the newer xdelta offline patcher zip. and get a2ddba012e5c3c2096d0be57cc273be5.xdelta rename it to NewerDS.xdelta
 1. Keep the original `nsmb.nds` beside the NRO. Place the USA **Newer DS 1.19** patch at `Mods/NewerDS.xdelta`.
 2. Press **ZL**, switch to **Mods** with **L/R**, choose **Newer DS 1.19** with **Left/Right** and press **A** to restart. Save first or you’ll lose unsaved progress.
 3. To return to the base game, select **Vanilla** or relaunch the NRO.
