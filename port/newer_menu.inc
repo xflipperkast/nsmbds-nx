@@ -109,8 +109,11 @@ if(nx_newer){
         }
     }
     unsigned key=mSlotListSelected;
-    for(int i=0;i<3;i++)if(mSlotInfos[i].mStatusBits&SLOT_SUMMARY_FLAG_WRITTEN)
+    for(int i=0;i<3;i++)if(mSlotInfos[i].mStatusBits&SLOT_SUMMARY_FLAG_WRITTEN){
         key|=((mSlotInfos[i].mWorldIndex&7)+1)<<(4+4*i);
-    nx_file_frame(key);
+        key|=((mSlotInfos[i].mStatusBits>>2)&7)<<(16+3*i);
+    }
+    const SlotSummary &info=mSlotInfos[mSlotListSelected];
+    nx_file_frame(key,info.mLivesRemaining|(info.mCoinCount<<8),info.mTotalsDifference,info.mScore);
     return 1;
 }

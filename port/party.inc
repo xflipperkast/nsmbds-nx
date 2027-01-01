@@ -41,6 +41,7 @@ struct PartyCamera {
         int dx=(right-left+width*2048)/width;
         int dy=(bottom-top+96*4096)/192;
         int target=party_clamp(dx>dy?dx:dy,4096,maxScale);
+        if(nx_fixed_zoom){target=4096;hold=0;}
         target=(target+8)&~15;
         if(target>=scale)hold=20;
         else if(hold){--hold;target=scale;}
@@ -516,7 +517,7 @@ extern "C" int nx_party_probe(unsigned frame){
         q->mInvulnerableTimer=p->mInvulnerableTimer=0;
         if(!gOverlapFuncs[0](&p->mCollider,&q->mCollider))return 62;
         SlotPlayer::ResolveSlotObjectContact(&p->mCollider,&q->mCollider);
-        if(q->mPos.x<=touch)return 47;
+        if(nx_no_contact ? q->mPos.x!=touch : q->mPos.x<=touch)return 47;
         if(!nx_guest_life(q->mPos.x,q->mPos.y) || nx_lives[1]!=5)return 52;
         q->mPos.x=p->mPos.x;
         q->mPos.y=p->mPos.y+a.mOffsetY-b.mOffsetY+a.mHalfHeight+b.mHalfHeight-4096;
@@ -542,7 +543,7 @@ extern "C" int nx_party_probe(unsigned frame){
         p->mVelocity.y=pv;q->mVelocity.y=-4096;
         if(!gOverlapFuncs[0](&p->mCollider,&q->mCollider))return 63;
         SlotPlayer::ResolveSlotObjectContact(&p->mCollider,&q->mCollider);
-        if(q->mVelocity.y<=0)return 48;
+        if(nx_no_contact ? q->mVelocity.y!=-4096 : q->mVelocity.y<=0)return 48;
         for(unsigned i=0;i<4;i++)party_player(i)->mInvulnerableTimer=180;
         party_enter(q);
         party_enter(r);
@@ -569,7 +570,8 @@ extern "C" int nx_party_probe(unsigned frame){
         if(r->mPos.x>gViewLeft[0]+nx_pan[0]+gViewWidth[0]+(int)nx_margin*gZoom[0])return 49;
         if(frame==3189){
             nx_log("party width",gViewWidth[0]);
-            if(gViewWidth[0]<=5632*256 || gViewWidth[0]>PartyCamera::maxScale*256)return 50;
+            if(nx_fixed_zoom ? gViewWidth[0]!=4096*256 :
+               (gViewWidth[0]<=5632*256 || gViewWidth[0]>PartyCamera::maxScale*256))return 50;
         }
     }
     return 0;

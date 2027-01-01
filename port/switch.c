@@ -598,6 +598,8 @@ static u32 service(u32 event,u32 a,u32 b,u32 c){
         if(!appletMainLoop())longjmp(quit,1);
         course_active=b!=0;
         memcpy((uint32_t*)(uintptr_t)c+13,cheat_bits,sizeof cheat_bits);
+        ((uint32_t*)(uintptr_t)c)[15]=option[AUTO_SAVE]|(option[SKIP_INTRO]<<1)|
+            (!option[PARTY_ZOOM]<<2)|(!option[PARTY_CONTACT]<<3);
         video_lines(b,(const uint32_t*)(uintptr_t)c);
         map_active=video_snapshot()->map;
         frames++;
@@ -739,7 +741,7 @@ int main(int argc,char **argv){
     if(error[0]){
         trace(error,0);
         consoleInit(NULL);
-        printf("\n  NSMBDS_NX   /   0.9.0\n\n  %s\n\n  Press + to exit.\n",error);
+        printf("\n  NSMBDS_NX   /   1.0.0\n\n  %s\n\n  Press + to exit.\n",error);
         while(appletMainLoop()){padUpdate(&pad);if(padGetButtonsDown(&pad)&HidNpadButton_Plus)break;consoleUpdate(NULL);}
         consoleExit(NULL);
     }

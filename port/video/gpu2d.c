@@ -1161,6 +1161,11 @@ void gpu2d_capture(const FrameSnapshot *f, const uint32_t *engineA, const uint32
             dst[woff + 1] = (uint8_t) (out >> 8);
         }
     }
+    // TwoCameraScene alternates D (sub OBJ) and C (sub BG2). Native BG
+    // reads use a separate CPU window, so publish the captured bitmap
+    // there before C becomes the lower display on the next VBlank.
+    if(cnt==0x80360010u && f->vramcnt[2]==0x80 && f->vramcnt[3]==0x84)
+        memcpy((void*)0x86208000u,dst+write_ofs,256*192*2);
     g_capture_done();
 }
 

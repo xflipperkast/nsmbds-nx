@@ -116,24 +116,32 @@ uint32_t *video_frame(void){
         frame.vramcnt[9]=0x83;
     if(frame.newer_mode==13)frame.io[1]&=~16;
     memcpy(frame.vram,g_vram_banks,sizeof frame.vram);
-#ifdef __SWITCH__
     static Gx3dFrame empty;
     bool cap=(frame.io[0x67]&128)!=0;
-    gpu_frame=((IO32(0)&0x30188)==0x10108 || (cap&&(frame.io[0x67]&1))) && gx3d_displayed()->polygon_count;
+    // Newer's Star Coin sheets cover both screens completely. The paused
+    // map still submits geometry, now without the widescreen map scale cap.
+    bool coins=frame.newer_mode==9 && !cap;
+#ifdef __SWITCH__
+    gpu_frame=!coins && ((IO32(0)&0x30188)==0x10108 || (cap&&(frame.io[0x67]&1))) && gx3d_displayed()->polygon_count;
     const Gx3dFrame *geometry=gpu_frame?gx3d_displayed():&empty;
+#else
+    const Gx3dFrame *geometry=coins?&empty:gx3d_displayed();
+    gpu_frame=gpu_enabled && (IO32(0)&0x30188)==0x10108 && !cap && geometry->polygon_count;
+#endif
     prepare_textures(geometry,&frame);
+#ifdef __SWITCH__
     if(!batch_prepare(geometry,gpu2d_engine_a_on_top(&frame),cap?0:IO16(0x6c)))return NULL;
     return batch.pixels;
 #else
-    prepare_textures(gx3d_displayed(),&frame);
-    gpu_frame=gpu_enabled && (IO32(0)&0x30188)==0x10108 && !(frame.io[0x67]&0x80)
-              && gx3d_displayed()->polygon_count
-              && batch_prepare(gx3d_displayed(),gpu2d_engine_a_on_top(&frame),IO16(0x6c));
+    if((coins || gpu_frame) && !batch_prepare(geometry,gpu2d_engine_a_on_top(&frame),IO16(0x6c)))
+        gpu_frame=false;
     // Display capture writes a whole VRAM bank and finishes only once.
     int n=(frame.io[0x67]&0x80) || g_present_prof ? 0 : active;
-    for(int i=0;i<n;i++)wake(&workers[i].start);
-    draw_rows(0,192/(n+1));
-    for(int i=0;i<n;i++)wait_signal(&workers[i].done);
+    if(!coins){
+        for(int i=0;i<n;i++)wake(&workers[i].start);
+        draw_rows(0,192/(n+1));
+        for(int i=0;i<n;i++)wait_signal(&workers[i].done);
+    }
     if(!gpu_frame && frame.newer_mode>1){
         for(int i=0;i<256*192*2;i++){
             unsigned c=frame.newer_panels[i];

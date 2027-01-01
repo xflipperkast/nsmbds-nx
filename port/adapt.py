@@ -105,6 +105,21 @@ extern "C" void nx_title_reset(),nx_title_frame(unsigned);
         a='u32 StopSeqAndRequestEntryFadeOut(void) {'
         s='extern "C" unsigned nx_custom,nx_warp;\n'+s.replace(a,a+'\n    if(nx_custom)nx_warp=1;')
     if str(p)=='src/ov000/reactive_object.cpp':
+        # Newer's shell block gives Small/Mini a mushroom and other
+        # forms the Hammer Suit (the native shell power slot).
+        a='    originalTileCode = tileCode;'
+        assert s.count(a)==1
+        s='extern "C" unsigned nx_newer;\n'+s.replace(a,a+'''
+    // Underside hits retain only six bits. Check the tile itself so
+    // unrelated blocks with the same low bits keep their original reward.
+    const bool hammerBlock=nx_newer && !tableKind && (tileCode&63)==0x35 &&
+                           GetTileValueAtFixedPos(posX,posY)==0x50435;
+    if(hammerBlock)originalTileCode=tileCode=0;''')
+        a='    tilePos.x = posX;'
+        assert s.count(a)==1
+        s=s.replace(a,'''    if(hammerBlock && slotObject->mPower!=0 && slotObject->mPower!=SLOT_PLAYER_STATE_POWER_TINY)
+        tileCode=11;
+'''+a)
         a='    createdObject = CreateWithStartValuesAs<BumpingBlock>(PROCESS_KIND_CONTENT_BLOCK,'
         assert s.count(a)==1
         s='extern "C" unsigned nx_custom;\nextern "C" int nx_block(int,int,int);\n'+s.replace(a,'    tileCode=nx_block(posX,posY,tileCode);\n    if(nx_custom && tileCode==4)tableKind=1;\n'+a)
@@ -162,6 +177,11 @@ extern "C" void nx_title_reset(),nx_title_frame(unsigned);
                     'StartAnm(PLAYER_ANIMATION_FIRE_AT, hammer, 0, hammer?0x1300:0x1000, 0);')
         s=s.replace('StartSoundStacked(0x168, &mPos);\n                AddSlotProjectile(mOwnerSlot, &projectilePosition, direction);',
                     'if(!hammer){StartSoundStacked(0x168,&mPos); AddSlotProjectile(mOwnerSlot,&projectilePosition,direction);}')
+        # The title camera moves at a scripted 2 px/tick. Keep a steady
+        # stride instead of multiplying the simulated ground speed by 2.5.
+        a='        } else if (absoluteSpeed <= mPowerRecord->mNoRunSpeed) {\n            if (mAnimationIndex != PLAYER_ANIMATION_RUN) {'
+        assert s.count(a)==1
+        s=s.replace(a,a.replace('            if (mAnimationIndex', '            if(nx_demo==1)animationSpeed=0x2000;\n            if (mAnimationIndex'))
         a='    mPathProgressTracker.RefreshSlotProgress();'
         s=s.replace(a,'''    if(nx_demo==1){
         unsigned t=nx_title_time;
@@ -342,6 +362,11 @@ static bool nx_sprite_visible(int x,int width,unsigned options){
             assert s.count(token)==(1 if p.name=='tile_map_view_ov000.cpp' else 2)
             s=s.replace(token,'nx_newer?0:'+token)
     if p.name=='tile_map_view_ov000.cpp':
+        # The 1.19 shell-block marker overlaps the DS slope flags. Keep
+        # its strike ID but expose only solid question-block collision.
+        a='        tileFlags = gTileFlagsBelow100[tile];'
+        assert s.count(a)==1
+        s=s.replace(a,a+'\n        if(nx_newer && tileFlags==0x05500435)tileFlags=0x50435;')
         s='extern "C" unsigned nx_match,nx_margin,nx_border[2]; extern "C" int nx_pan[2];\n'+s
         # Clamp the displayed span in world coordinates after zoom and
         # shake. Never feed this correction into the next gameplay tick.
@@ -374,11 +399,23 @@ static bool nx_sprite_visible(int x,int width,unsigned options){
             nx_pan[slotIndex]=delta < -pad ? -pad : delta > pad ? pad : delta;
         }
     }''')
+        # nx_pan is in world units. The scroll inputs are DS pixels before
+        # the affine transform, which applies zoom around the view center.
+        pos=s.index('void TileMapView::RefreshBg1HorizontalParallax(')
+        s=s[:pos]+'''
+static s32 nx_scroll_pan(int slot){
+    int pan=nx_pan[slot],zoom=gZoom[slot];
+    if(!pan || zoom<=0 || zoom==4096)return pan;
+    // The affine registers take integer scroll coordinates. Round the
+    // correction separately so fractional camera motion cannot add a pixel.
+    return ((pan+(pan<0?-zoom/2:zoom/2))/zoom)*4096;
+}
+'''+s[pos:]
         anchor='gHorizontalScrolls[slotIndex].mMainScroll - gSlotRectLeftRightFixed[slotIndex][0]'
         assert s.count(anchor)==2
-        s=s.replace(anchor,anchor+' + nx_pan[slotIndex]')
+        s=s.replace(anchor,anchor+' + nx_scroll_pan(slotIndex)')
         s=s.replace('gBgScrollBaseX[2] = scrollPosition.mX;',
-                    'gBgScrollBaseX[2] = scrollPosition.mX + nx_pan[slotIndex];')
+                    'gBgScrollBaseX[2] = scrollPosition.mX + nx_scroll_pan(slotIndex);')
         a='GetRectBg2BackgroundId(gSlotEntries[slotIndex]->mContainingRectId)'
         assert s.count(a)==1
         s=s.replace(a,'nx_newer?('+a+'==9?2:0):'+a)
@@ -474,6 +511,36 @@ static unsigned nx_quad_bank(unsigned x){
         s=s.replace('AcquireHeapFileInActiveSlots(FILE_UISTUDIO_UI_O_1P_COURSE_SELECT_O_UD_NCL_BIN, 0)',
                     'AcquireHeapFileInActiveSlots(nx_newer?2991+nx_wallpaper:FILE_UISTUDIO_UI_O_1P_COURSE_SELECT_O_UD_NCL_BIN, nx_newer)')
         if p.name=='world_map_scene.cpp':
+            s='extern "C" unsigned nx_autosave,nx_clear_pending;\nstatic bool nx_save_on_map;\n'+s
+            # The native overlay persists across files. The panel is hidden
+            # on entry, so discard the previous scene's window and selection.
+            a='    mIsWindowVisible = 0;'
+            assert s.count(a)==1
+            s=s.replace(a,a+'''
+    gWindowDrawMode=0;
+    gWindowScale=0;
+    gMenuSubState=0;
+    gIsMapPaused=0;''')
+            s=s.replace('void EnterMapMenuState(void) {','''void EnterMapMenuState(void) {
+    gMenuSubState=0;
+    gCanvasMessageIndex=-1;''')
+            a='    u32 stateBits = gSceneStateFlags;'
+            assert s.count(a)==1
+            s=s.replace(a,a+'''
+    nx_save_on_map=nx_clear_pending && nx_autosave;
+    nx_clear_pending=0;''')
+            # Wait until map initialization has committed paths and counters.
+            a='s32 WorldMapScene::AdvanceOnExecute() {\n    UpdateSlotInputBits();'
+            assert s.count(a)==1
+            s=s.replace(a,a+'''
+    if(nx_save_on_map && gIsWorldTouchEnabled && gIsMapHandlersEnabled && !gIsEnterPending){
+        nx_save_on_map=false;
+        CopyGameCountersToCache();
+        if(!TryWriteMarkedSlotSaveBlockWrapper(gSaveCache.mSlotIndexBlock.mSlotIndex,&gSaveCache)){
+            RequestSaveResetSceneAndClearFlag(0xf);
+            return 1;
+        }
+    }''')
             # Only the Linux host runner can request an isolated room.
             a='        u8 characterIndex = gCharacterIndex;'
             s=s.replace(a,a+'''
@@ -514,7 +581,8 @@ static unsigned nx_quad_bank(unsigned x){
         nx_log("Tower save road",gSaveCache.mSecondEntryFlags.mFlagsByEntry[0][5]);
         nx_tower_test=2;
     }
-#endif''')
+#endif
+    if(nx_save_on_map)return;''')
             s=s.replace(a,'void nx_reset_prizes();\n'+a+'''
     if(nx_newer)nx_reset_prizes();
 #ifdef __i386__
@@ -653,12 +721,18 @@ Process *nx_create_triple();
     if p.name=='load_mat_texture_params.cpp':
         s='extern "C" unsigned nx_newer;\n'+s
         a='    AcquireHeapFileInActiveSlots(FILE_PLAYER_PL_TTL_LZ_BIN, 1);'
-        s=s.replace(a,a+'\n    if(nx_newer){AcquireHeapFileInActiveSlots(0x6e4,1);AcquireHeapFileInActiveSlots(0x6e1,1);}')
+        assert s.count(a)==1
+        s=s.replace(a,a+'\n    if(nx_newer)AcquireHeapFileInActiveSlots(FILE_PLAYER_PL_LZ_BIN,1);')
     if p.name=='title_character_model.cpp':
-        s='extern "C" unsigned nx_newer;\n'+s
-        s=s.replace('FindSlotFileData(tableRow->mFileId);','''FindSlotFileData(nx_newer && animationIndex==2?(mCharacterIndex?0x6e1:0x6e4):tableRow->mFileId);
-    if(nx_newer && animationIndex==2)fileAnimationIndex=0;''')
-        s=s.replace('tableRow->mAnimationSpeed, startFrame','nx_newer && animationIndex==2?0x1500:tableRow->mAnimationSpeed, startFrame')
+        # Both brothers share the full-speed B_DASH_TWO clip (pl, entry 4).
+        # Match the game's dash rate of 1.5 animation frames per pixel.
+        s='#include "main/file_ids.h"\nextern "C" unsigned nx_opening;\n'+s
+        a='    NNSG3dResFileHeader *animationFile = FindSlotFileData(tableRow->mFileId);'
+        assert s.count(a)==1 and s.count('tableRow->mAnimationSpeed, startFrame')==1
+        s=s.replace(a,'''    const bool chase=nx_opening && animationIndex==2;
+    NNSG3dResFileHeader *animationFile = FindSlotFileData(chase?FILE_PLAYER_PL_LZ_BIN:tableRow->mFileId);
+    if(chase)fileAnimationIndex=4;''')
+        s=s.replace('tableRow->mAnimationSpeed, startFrame','chase?0x4800:tableRow->mAnimationSpeed, startFrame')
     if p.name=='title_character.cpp':
         s='extern "C" unsigned nx_opening;\n'+s
         a='s32 TitleCharacter::AdvanceOnExecute() {'
@@ -679,9 +753,13 @@ Process *nx_create_triple();
         return TRUE;
     }''')
     if p.name=='title_menu.cpp':
+        a='RequestObjectAndFadeOut(4, 1);'
+        assert s.count(a)==1
+        s='extern "C" unsigned nx_skip_intro;\n'+s.replace(a,
+            'if(nx_skip_intro)RequestObjectAndFadeOut(9,0);else '+a)
         s='''#include "main/remembered_game_state.h"
 extern "C" unsigned nx_opening,nx_file_music,nx_keys;
-extern "C" void nx_title_frame(unsigned),nx_file_frame(unsigned),nx_story_frame(unsigned);
+extern "C" void nx_title_frame(unsigned),nx_file_frame(unsigned,unsigned,unsigned,unsigned),nx_story_frame(unsigned);
 extern "C" int nx_title_can_enter();
 extern "C" unsigned nx_home(unsigned,unsigned,unsigned,unsigned);
 '''+s
@@ -888,7 +966,11 @@ extern "C" void nx_newer_physics(bool luigi){
             if(halfCellShift&8)mPos.y+=0xc000;
         }else if (halfCellShift != 0) {''')
     if str(p)=='src/ov013/tile_clear_switch.cpp':
-        s='extern "C" unsigned nx_newer;\n'+s.replace('mPos.y, 0, 0, 0,','mPos.y, nx_newer?4:0, 0, 0,')
+        # All three bridge switch frames share the block sheet. The fifth
+        # argument selects the palette offset, the fourth is drawing flags.
+        a='gImageIndexOamEntries[gDrawEntryIndices[mTimerEndCount]], mPos.x, mPos.y, '
+        assert s.count(a+'0, 0, 0,')==1
+        s='extern "C" unsigned nx_newer;\n'+s.replace(a+'0, 0, 0,',a+'0, nx_newer?4:0, 0,')
     if p.name=='rotating_block.cpp':
         a='Process *CreateRotatingBlockKind253(void) {'
         s='extern "C" unsigned nx_newer;\n'+s.replace(a,'Process *nx_create_hammer();\n'+a+'\n    if(nx_newer)return nx_create_hammer();')
@@ -1232,7 +1314,20 @@ extern u8 *gBg2CharSourceBlock;
             s=s.replace(send(basis,60),'\n            '.join(matrix))
             s=s.replace(send('PackedOps',72),'\n            '.join(
                 [send('PackedOps',4),send('OpArgs',8)]+matrix))
+    if str(p)=='src/ov000/course_scene.cpp':
+        # A world transition can clear bit 4 before the next map loads.
+        a='SetCurrentCourseFirstEntryFlags();'
+        assert s.count(a)==1
+        s='extern "C" unsigned nx_clear_pending,nx_autosave,nx_custom,nx_match;\n'+s.replace(a,a+'''
+            nx_clear_pending=nx_autosave && !nx_demo && !nx_custom && !nx_match;''')
     if p.name=='emitter_managers.cpp':
+        # Newer B09_3 uses the Mega Goomba encounter from Vanilla D09_3.
+        # Its footstep emitter IDs select sand in the World 2 particle bank.
+        lookup='u32 LookupSecondResourceFileId(void) {'
+        assert s.count(lookup)==1
+        s='extern "C" unsigned nx_newer;\n'+s.replace(lookup,lookup+'''
+    if (nx_newer && gCurrentFlatItemIndex == 42)
+        return FindSecondResourceRow(86)->mFileId;''')
         # The DS reuses an overlay address for a course callback and the
         # minigame palette allocator. Both functions coexist in the native build.
         s='#include "ov127/scene.h"\n'+s
@@ -1244,6 +1339,12 @@ extern u8 *gBg2CharSourceBlock;
         s=re.sub(r'\*\(Process\w+Fn \*\) g(\w+)Method',r'&Process::\1',s)
     # CodeWarrior materializes these constants, GCC would return dangling references.
     s=re.sub(r'const (\w+Fn)\s*&\s*(?=[\w:]+\()', r'\1 ',s)
+    if p.name=='save_blocks.cpp':
+        # Newer displays all collected Star Coins, including spent ones.
+        a='            summaries->mTotalsDifference = ComputeTotalsDifference();'
+        assert s.count(a)==1
+        s='extern "C" unsigned nx_newer;\n'+s.replace(a,
+            '            summaries->mTotalsDifference = nx_newer ? gSaveCache.mFirstLowBitTotal : ComputeTotalsDifference();')
     if p.name in ('save_blocks.cpp','sound_requests.cpp'):
         # Newer SoundGroups.s extends the archive and its invalid ID.
         s='extern "C" unsigned nx_newer;\n'+s.replace('gCurrentGroupId = 57;', 'gCurrentGroupId = nx_newer?59:57;')

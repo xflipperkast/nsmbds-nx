@@ -350,6 +350,19 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
     if(event==5)for(unsigned i=0;i<b/4;i++)gx3d_fifo_write(((unsigned*)a)[i]);
     if(event==7){sound_commands(a);commands++;}
     if(event==1){
+        if(getenv("NX_GAMEPLAY_TEST"))((uint32_t*)c)[15]=atoi(getenv("NX_GAMEPLAY_TEST"));
+        if(adventure && getenv("NX_MAP_MENU")){
+            extern unsigned char gWindowDrawMode,gMenuSubState,gIsMapPaused;
+            extern int gWindowScale;
+            if(frames==120){
+                // Quit to title from an open confirmation window.
+                gWindowDrawMode=gIsMapPaused=1;
+                gMenuSubState=3;
+                gWindowScale=4096;
+            }
+            if(frames==2810 && (gWindowDrawMode || gIsMapPaused || gWindowScale || gMenuSubState))_Exit(202);
+            if(frames==2930 && (gWindowDrawMode!=1 || !gIsMapPaused || gWindowScale!=4096 || gMenuSubState))_Exit(203);
+        }
         split_course=b && vs_test==1 && gpu_enabled;
         wide_title=(title_state&255) && !b && gpu_enabled && !(IO32(0x64)>>31);
         wide_course=split_course || ((b || ((const uint32_t*)c)[11]) && gpu_enabled && getenv("NSMB_WIDE_TEST"));
@@ -367,7 +380,10 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
         if(max>128)signal_frames++;
         if(choose_luigi && frames>=3000 && frames<3190 && max>128)intro_audio++;
         ++frames;
-        if((liquid_test && frames>=2800) || frames%60==0 || frames==1 || frames==limit || (scan_rooms && room_case==205 && frames==3370) ||
+        // Sample the open and restored map batches even between 60-frame captures.
+        static int map_tick;
+        if((mini && getenv("NX_TRAMPOLINE") && frames>=1195) ||
+           map_tick==34 || map_tick==54 || (liquid_test && frames>=2800) || frames%60==0 || frames==1 || frames==limit || (scan_rooms && room_case==205 && frames==3370) ||
            (nx_tower_test && tower_entry && frames==tower_entry+15)){
             if(pause_test && frames==3720 && !audible)_Exit(10);
             fprintf(stderr,"audio %u lists, %u active frames, peak %u\n",commands,audible,peak);
@@ -381,6 +397,37 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
                 signal_frames=0;
             }
             unsigned *pixels=video_frame();
+            if(adventure && getenv("NX_MAP_MENU")){
+                if(frames==1200 && (((uint32_t*)c)[15]&2) && !video_snapshot()->map)_Exit(206);
+                if(frames==2940 && !gpu_enabled){
+                    unsigned white=0;
+                    for(int y=68;y<122;y++)for(int x=96;x<160;x++){
+                        unsigned p=pixels[y*256+x];
+                        white+=(p&255)>225 && ((p>>8)&255)>225 && ((p>>16)&255)>225;
+                    }
+                    if(white<100)_Exit(207);
+                }
+            }
+            if(mini && startup && getenv("NX_TRAMPOLINE") && frames>=1197){
+                // The lower screen alternates between live geometry and BG2.
+                static unsigned previous[256*192];
+                unsigned changed=0;
+                for(int i=0;i<256*192;i++)changed+=previous[i]!=pixels[256*192+i];
+                if(frames>1197 && changed>256*48)_Exit(204);
+                memcpy(previous,pixels+256*192,sizeof previous);
+                if(!(IO32(0x1000)&0x1400) || (IO32(0x1000)&7)!=5)_Exit(205);
+            }
+            if(scan_rooms && room_case==229 && frames==3420){
+                // World 1 castle, raised bridge switch. Palette 4 gives
+                // blue stripes where the gold face should be (palette 8).
+                unsigned gold=0,blue=0;
+                for(int y=104;y<128;y++)for(int x=220;x<243;x++){
+                    unsigned c=pixels[y*256+x],r=c&255,g=(c>>8)&255,b=(c>>16)&255;
+                    gold+=r>220 && g>150 && b<100;
+                    blue+=b>180 && r<80;
+                }
+                if(gold<100 || blue>5)_Exit(192);
+            }
             if(adventure==2 && frames>=3300 && getenv("NX_SPREAD_CAPTURE")){
                 static Gx3dFrame scene;
                 static unsigned above[192][342],below[192][342],plane[192][256];
@@ -402,6 +449,7 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
                 FILE *out=fopen(path,"wb");
                 if(!out || fwrite(above,sizeof above,1,out)!=1 || fclose(out))_Exit(189);
             }
+            if(adventure && frames==limit && getenv("NX_MAP_MENU"))_Exit(0);
             if(adventure && frames==limit && getenv("NX_PORTRAITS")){
                 static Gx3dFrame scene;
                 static uint32_t portrait[192][256];
@@ -742,6 +790,23 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
                 if(!found)_Exit(112);
                 fprintf(stderr,"Tower normal clear and road saved, reached 1-4\n");
             }
+            if(scan_rooms && nx_test_room==42){
+                extern int gCurrentFlatItemIndex;
+                extern unsigned boss_particles(void) __asm__("_Z26LookupSecondResourceFileIdv");
+                unsigned bank=boss_particles();
+                fprintf(stderr,"Newer Mega Goomba particle bank %x\n",bank);
+                if(gCurrentFlatItemIndex!=42 || bank!=0x6c5)_Exit(191);
+            }
+            if(scan_rooms && room_case==226 && gpu_enabled){
+                // Newer 1-4, below two descending Scuttlebugs.
+                unsigned silk=0;
+                for(unsigned i=9;i<batch.count;i+=3){
+                    const GpuVertex *v=batch.vertices+i;
+                    if(!v->format && (v->attr&0x1fffff)==0x1f00c0)silk++;
+                }
+                fprintf(stderr,"Scuttlebug silk triangles %u\n",silk);
+                if(!gpu_frame || silk<4 || !batch_can_modulate())_Exit(190);
+            }
             if(scan_rooms && room_case==214 && gpu_enabled){
                 float area=0;
                 for(unsigned i=9;i+2<batch.count;i+=3){
@@ -813,6 +878,11 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
             unsigned touch=0;
             if(frames==180 || frames==181)touch=0x10000 | 124<<8 | 140;
             if(frames==420 || frames==421 || frames==540 || frames==541)touch=0x10000 | 108<<8 | 72;
+            if(getenv("NX_TRAMPOLINE")){
+                if(frames==420 || frames==421)touch=0x10000 | 40<<8 | 168;
+                if(frames==480 || frames==481)touch=0x10000 | 168<<8 | 128;
+                if(frames==600 || frames==601)touch=0x10000 | 108<<8 | 72;
+            }
             *(unsigned*)a=touch;
             return 0;
         }
@@ -834,11 +904,16 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
         }
         if(nx_world2_test==3){
             if(getenv("NSMB_MAP_TEST")){
-                static int tick;
                 const FrameSnapshot *map=video_snapshot();
-                if(map->map>=2 || tick){
-                    tick++;
-                    if(tick==35 && map->map!=4 && map->newer_mode!=9)_Exit(119);
+                if(map->map>=2 || map_tick){
+                    int tick=++map_tick;
+                    if(tick==35 && newer_test){
+                        if(map->map || map->newer_mode!=9)_Exit(119);
+                        for(int i=0;i<2*256*192;i++)
+                            if(!(map->newer_panels[i]&0x8000))_Exit(119);
+                        fprintf(stderr,"Star Coins gpu=%d vertices=%u\n",gpu_frame,batch.count);
+                        if(gpu_frame || batch.count!=9)_Exit(119);
+                    }else if(tick==35 && map->map!=4)_Exit(119);
                     if(tick==55 && (map->map!=2 || !wide_course || batch.width!=342))_Exit(120);
                     if(tick==56)fprintf(stderr,"World Select opened and closed\n");
                     return (wide_course<<16)|(tick==10?4:tick==40?2:0);
@@ -877,6 +952,8 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
         if(nx_tower_test==2){
             if(!save_prompt)save_prompt=frames;
             unsigned elapsed=frames-save_prompt;
+            if(getenv("NX_GAMEPLAY_TEST") && (atoi(getenv("NX_GAMEPLAY_TEST"))&1))
+                return elapsed>=360 && elapsed<390?16:0;
             if(elapsed==40 || elapsed==240)return 1;
             return elapsed>=360 && elapsed<390?16:0;
         }
@@ -895,6 +972,20 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
                     (frames==3480?2048:0) | (frames==3540?2048|64:0);
             }
             if(scan_rooms && frames==2820)run_rooms();
+            if(scan_rooms && room_case==231 && frames==2821){
+                extern signed char gSlotPowers[];
+                gSlotPowers[0]=1;
+            }
+            if(scan_rooms && (room_case==230 || room_case==231) && frames>=3410){
+                // Jump from the brick platform under Newer 2-1's first ? block.
+                extern int gSlotViewCenterPos[],gLivesRemaining[];
+                extern unsigned GetTileValueAtFixedPos(int,int) __asm__("_Z22GetTileValueAtFixedPosii");
+                int y=-gSlotViewCenterPos[2]>>12;
+                if(y<575 || y>625 || gLivesRemaining[0]!=5)_Exit(193);
+                if(frames==3420 && GetTileValueAtFixedPos(760<<12,-(568<<12))!=0x50435)_Exit(194);
+                if(frames==limit-1 && (y!=624 || GetTileValueAtFixedPos(760<<12,-(568<<12))!=0x80000))_Exit(195);
+                return (wide_course<<16)|(frames>=3421 && frames<3445);
+            }
             if(scan_rooms && room_case==214 && frames==3370){
                 extern unsigned long long gFlags;
                 gFlags|=1;
@@ -904,6 +995,16 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
                 if(frames>=3070 && frames<3085)return 16;
                 if(frames==3130)return 1;
                 return 0;
+            }
+            if(scan_rooms && (room_case==227 || room_case==228) && frames>=3360){
+                // 1-4 zooms out at entry. BG2 wraps every 512 world pixels.
+                extern int gCurrentViewLeft,gViewWidth[],nx_pan[];
+                int drift=(((int)(IO32(0x28)>>8)-(gCurrentViewLeft>>12)+256)&511)-256;
+                if(abs(drift)>1 || (room_case==227 ? nx_pan[0]<=0 : nx_pan[0]>=0) ||
+                   (room_case==227 && frames==3420 && gViewWidth[0]<=256*4096)){
+                    fprintf(stderr,"camera drift %d pan %d width %d\n",drift,nx_pan[0],gViewWidth[0]);
+                    _Exit(191);
+                }
             }
             if(scan_rooms && frames>2900)return wide_course<<16;
             if(newer_replay && frames>3300)return (wide_course<<16)|replay_newer(b);
@@ -1011,6 +1112,8 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
         }
         if(pipe_test==2 && frames==2950)nx_test_x=-1; // Use the real destination entry.
         if(pipe_test && frames>2500)return (wide_course<<16)|(frames>=2980 && frames<3050?128:0);
+        if(adventure && getenv("NX_MAP_MENU") && frames>2500)
+            return (wide_course<<16)|(frames==2820?8:0);
         if(adventure && frames<240)return frames>=210 && frames<=214?128:0;
         if(adventure && frames>=3040)return wide_course<<16;
         if(adventure && frames>2640 && frames<2780)return 16;
@@ -1032,7 +1135,7 @@ int main(int argc,char**argv){
     mini=argc>3 && !strcmp(argv[3],"mini");
     if(argc>4 && !strcmp(argv[3],"adventure")){
         adventure=atoi(argv[4]);
-        if(adventure<2 || adventure>4 || (limit<3500 && !getenv("NX_PORTRAITS")))return 40;
+        if(adventure<2 || adventure>4 || (limit<3500 && !getenv("NX_PORTRAITS") && !getenv("NX_MAP_MENU")))return 40;
     }
     if(argc>3)vs_test=!strcmp(argv[3],"split")?1:!strcmp(argv[3],"host")?2:!strcmp(argv[3],"join")?3:0;
     if(vs_test==1 && getenv("NSMB_TEST_ARENA")){

@@ -709,7 +709,7 @@ void SetPlayerMegaTimer(SlotPlayerState *player,int ticks){
         s=s.replace(a,'''        if (megaTicks != 0) {
             SetPlayerMegaTimer(this,megaTicks-1);''')
         s=s.replace('s32 colorTimer = gColorTimers[mOwnerSlot];','s32 colorTimer = megaTicks;')
-        s='''extern "C" unsigned nx_skin,nx_party,nx_roster[4];
+        s='''extern "C" unsigned nx_skin,nx_party,nx_roster[4],nx_fixed_zoom,nx_no_contact;
 struct NxSkinScope {
     unsigned previous;
     NxSkinScope(unsigned param):previous(nx_skin){nx_skin=nx_party && nx_roster[(param>>8)&3]>=2;}
@@ -744,7 +744,7 @@ void SlotPlayer::DrawModel(BOOL drawFlag) {
         assert s.count(a)==1
         s=s.replace(a,'''    if(nx_party){
         unsigned i=(firstObject->mCreationParam>>8)&3,j=(secondObject->mCreationParam>>8)&3;
-        if(i>=j || firstObject!=nx_players[i] || secondObject!=nx_players[j] ||
+        if(nx_no_contact || i>=j || firstObject!=nx_players[i] || secondObject!=nx_players[j] ||
            (nx_dead&((1u<<i)|(1u<<j))))return;
         // Let Mega players pass through teammates without pushing or crushing them.
         if(firstObject->mPower==SLOT_PLAYER_STATE_POWER_GIANT ||

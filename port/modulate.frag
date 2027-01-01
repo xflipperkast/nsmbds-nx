@@ -1,5 +1,5 @@
 #version 460
-// Fast path for fully textured batches without decal mode or master fade.
+// Fast path for ordinary modulation without master fade.
 layout(std430,binding=0) readonly buffer Images { uint pixels[]; };
 layout(location=0) in vec2 uv;
 layout(location=1) in vec4 color;
@@ -8,6 +8,13 @@ layout(location=3) flat in uint attr;
 layout(location=0) out vec4 result;
 
 void main(){
+    // Solid geometry such as Scuttlebug silk has no texture coordinates
+    // to resolve. Its interpolated vertex color already includes alpha.
+    if(info.w==0u){
+        if(color.a<=0.0)discard;
+        result=color;
+        return;
+    }
     ivec2 size=ivec2(info.x,info.w-4u);
     ivec2 p=ivec2(floor(uv));
     ivec2 edge=size-1;

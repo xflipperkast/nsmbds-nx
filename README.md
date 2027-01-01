@@ -48,14 +48,21 @@ Back up your saves before updating. The port keeps `nsmb.sav`, its previous copy
 | Start / Select | **Plus / Minus** |
 | Exit to hbmenu | **Plus + Minus** |
 
-In Settings, use **L/R** to switch tabs, **Up/Down** to select a setting and **Left/Right** to change it. Press **B** or **ZL** to save and return. Under **Controller**, you can assign the reserve item to either stick click. This replaces that stick’s usual shortcut during levels.
+In Settings, use **L/R** to switch tabs, **Up/Down** to select a setting and **Left/Right** to change it. Press **B** or **ZL** to save and return. Under **Gameplay**, you can assign the reserve item to either stick click. This replaces that stick’s usual shortcut during levels.
+
+| Gameplay setting | Default | What it does |
+|---|---|---|
+| Save after every level | Off | Saves the active file when you return to the world map after a clear. Wait for map controls to return before closing the game. |
+| Skip intro cutscene | Off | Takes a new file straight to the world map. |
+| Dynamic zoom-out | Off | Widens the shared Adventure camera as players spread apart. |
+| Player collision | Off | Lets Adventure players push and bounce on each other. |
 
 ### Choose how you play
 
 - **Widescreen** fills the display with the level or world map. **Level HUD** brings lives, Star Coins, progress and reserve items onto the main view.
 - **Shaded room edges** fills the sides of narrow rooms with darkened scenery while keeping the playable area centered.
 - **Layout** lets you enlarge either DS screen, stack both or show just one. Turn off Widescreen to use this layout in levels.
-- **3D scale** ranges from **1× to 8×**. The widescreen world map uses up to **4×** and split screen uses up to **5×**.
+- **3D scale** ranges from **1× to 8×**. The widescreen title screen and world map use up to **4×**. Split screen uses up to **5×**.
 - **Audio** lets you adjust the music and sound effects separately.
 
 Open **ZL → Controls & HUD → Widescreen HUD layout** and press **A**. Use **L/R** to cycle through lives, Star Coins, reserve items, course progress, map lives, world select and map hints. Drag a box or move it with the **D-pad**. **ZL/ZR** shrink or enlarge it, **X** hides or shows it and **Y** restores its default layout. Press **B** twice to close the editor and save settings.
@@ -89,7 +96,7 @@ Choose **Mario Vs. Luigi** on the widescreen title menu to open Multiplayer. For
 Pick Mario, Luigi, Waluigi or Wario with **Left/Right**. Press **A** or tap **OK** to ready up. A red and yellow frame means you’re ready. Press **B** or tap **Quit** to change your choice. Once everyone is ready, P1 presses **A** or **Plus** to choose a file. P1 can also press **X** to pair controllers again.
 
 - **Items and lives** belong to each player. A block checks the power of whoever hit it. A 1-Up goes to whoever collects it. Use your own reserve button or tap your numbered icon in widescreen.
-- **Teamwork** lets you bounce off teammates without hurting them. Mega players pass through the group. Kicked or thrown Koopa shells can still hit teammates.
+- **Teamwork** lets you bounce off teammates when Player collision is enabled. Mega players pass through the group. Kicked or thrown Koopa shells can still hit teammates.
 - **Rejoin** with **A** after losing a life if you have lives left and a teammate is still playing. Rejoining is disabled during boss fights. If you run out, a teammate clearing the course gives you four lives.
 - **Doors and pipes** give you five seconds to follow. Press **Up** at the same door to move on together sooner.
 

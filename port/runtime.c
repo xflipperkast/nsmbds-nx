@@ -135,7 +135,8 @@ extern signed char gSlotPowers[];
 // 1 during map events, 2 when selectable, 3..10 while browsing.
 u32 nx_map,nx_map_pressed;
 // The host returns two cheat bitfields after the display snapshot.
-static u32 scroll[15];
+static u32 scroll[16];
+u32 nx_autosave,nx_skip_intro,nx_fixed_zoom,nx_no_contact,nx_clear_pending;
 u32 nx_cheats[2],nx_cheat_frame;
 #include "cheats.h"
 u32 nx_cheat_input(u32 keys,u32 jump,u32 run){
@@ -181,6 +182,10 @@ void nx_frame(void){
     scroll[11]=nx_course || nx_demo || panel_mode?0:nx_map;
     scroll[12]=nx_course && nx_wide && !nx_demo && !nx_match && (u32)gCurrentSlot<2?nx_border[gCurrentSlot]:0;
     nx_keys=host(1,(u32)&nx_touch,nx_demo?0:nx_course,(u32)scroll);
+    nx_autosave=scroll[15]&1;
+    nx_skip_intro=scroll[15]&2;
+    nx_fixed_zoom=scroll[15]&4;
+    nx_no_contact=scroll[15]&8;
     for(unsigned i=0;i<2;i++)
         nx_cheats[i]=nx_course && !nx_demo && !nx_match && !nx_party?scroll[13+i]:0;
     nx_cheat_frame++;

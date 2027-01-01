@@ -10,6 +10,7 @@ static void check_party_panel(uint32_t *panel){
 }
 // Run in a private scratch directory so the test cannot overwrite real preferences.
 int main(void){
+ assert(!option[AUTO_SAVE] && !option[SKIP_INTRO] && !option[PARTY_ZOOM] && !option[PARTY_CONTACT]);
  static uint32_t panel[PANEL_W*PANEL_H];
  hud_edit(0,0,-1,-1,4);
  hud_edit(256,0,-1,-1,4);
@@ -180,6 +181,7 @@ int main(void){
     assert(!a.w||!b.w||a.x>=b.x+b.w||b.x>=a.x+a.w||a.y>=b.y+b.h||b.y>=a.y+a.h);
  }
  option[SCALE]=8;
+ option[AUTO_SAVE]=option[SKIP_INTRO]=option[PARTY_ZOOM]=option[PARTY_CONTACT]=1;
  int saved[OPTION_COUNT];memcpy(saved,option,sizeof saved);
  assert(settings_save());memset(option,0,sizeof saved);
  settings_load();assert(!memcmp(saved,option,sizeof saved));

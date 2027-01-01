@@ -112,8 +112,22 @@ if [ -f "$patch" ]; then
 223 19 0 -1 -1
 224 2 2 -1 -1
 225 13 1 -1 -1
+226 7 0 1640 864
+227 7 0 -1 -1
+228 7 0 3100 920
 EOF
-    diff <(seq 206 225 | sed 's/$/ 0/') newer-scenes.txt
+    diff <(seq 206 228 | sed 's/$/ 0/') newer-scenes.txt
+    NSMB_SCAN_ROOMS=1 NSMB_NEWER_TEST=1 timeout 60 ./game ../combined.nds 3420 \
+        >newer-bridge.txt 2>newer-bridge.log <<'EOF'
+229 19 0 864 408
+EOF
+    grep -qx '229 0' newer-bridge.txt
+    NSMB_SCAN_ROOMS=1 NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 NSMB_NEWER_TEST=1 \
+        timeout 60 ./game ../combined.nds 3560 >newer-blocks.txt 2>newer-blocks.log <<'EOF'
+230 21 0 752 592
+231 21 0 752 608
+EOF
+    diff <(printf '230 0\n231 0\n') newer-blocks.txt
     test "$(grep -c 'red coin enabled 00000001' room-214.log)" -ge 4
     for effect in 001d0004 001d0005 001d0001 001d000b 00190000 00190004 001d000d 001d0006; do
         grep -Eq "Newer intro effect +$effect" newer-luigi.log
@@ -163,6 +177,10 @@ grep -q 'Pipe speed 00008000' pipe.log
 timeout 60 ./game "$rom" 3750 pause
 timeout 60 ./game "$rom" 3300 item
 timeout 45 ./game "$rom" 1200 mini
+NX_TRAMPOLINE=1 timeout 45 ./game "$rom" 1200 mini
+NX_MAP_MENU=1 NX_GAMEPLAY_TEST=2 timeout 60 ./game "$rom" 3000 adventure 2
+NX_GAMEPLAY_TEST=12 NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 4100 adventure 4
+NX_GAMEPLAY_TEST=1 NSMB_TOWER_TEST=1 NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 90 ./game "$rom" 6000
 NSMB_BATCH_TEST=1 timeout 60 ./game "$rom" 3600
 NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 3600
 # Join the same tower door in either order before the forced follow.

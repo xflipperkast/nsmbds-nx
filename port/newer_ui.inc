@@ -83,6 +83,45 @@ static void capture_edges(int side){
         course_edge[side][y][x]=idx?0x8000|pal[idx]:0x8000;
     }
 }
+static unsigned file_counts,file_stars,file_score;
+static void file_number(unsigned value,int x,int y,int sy,int digits){
+    unsigned divisor=1;
+    for(int i=1;i<digits;i++)divisor*=10;
+    if(digits==8){
+        for(unsigned d=divisor;d;d/=10)x-=value/d%10<2?6:7;
+    }else while(divisor>1 && divisor>value)divisor/=10;
+    for(;divisor;divisor/=10){
+        unsigned digit=value/divisor%10;
+        tile(0,x,y,16*digit,sy,16,sy==180?40:32,1);
+        x+=digit<2?12:14;
+    }
+}
+static void file_preview(unsigned world){
+    // The world card is split across the eight rows of Newer's ENPG atlas.
+    unsigned col=world%4,row=world/4;
+    unpack_sheet(3070);
+    tile(0,32,32,0,0,64,16,1);
+    tile(0,0,96,0,16,16,32,1);
+    tile(0,16,112,16,32,48,32,1);
+    tile(0,0,64,16,16,16,16,1);
+    tile(0,0,80,16*col,64+16*row,16,16,1);
+    tile(0,96,48,16*col,96+80*row,16,80,1);
+    tile(0,16,48,64+80*row,64*col,80,64,1);
+    tile(0,64,112,224,32*world,32,32,1);
+    if(world==4)tile(0,32,112,32,16,32,16,1);
+    unpack_sheet(3069);
+    tile(0,112,32,112,32,112,96,1);
+    if((file_counts&255)==99){
+        tile(0,128,32,128,0,32,32,1);
+        tile(0,150,44,160,156,28,20,1);
+    }else file_number(file_counts&255,150,32,144,2);
+    file_number((file_counts>>8)&255,220,32,144,2);
+    if(file_stars==240){
+        tile(0,160,80,160,16,32,16,1);
+        tile(0,182,78,160,190,40,20,1);
+    }else file_number(file_stars,182,68,180,3);
+    file_number(file_score,180,112,224,8);
+}
 void nx_ui(unsigned mode,unsigned key){
     if(!nx_newer || (mode==panel_mode && key==panel_key))return;
     nx_intro_active=0;
@@ -102,26 +141,31 @@ void nx_ui(unsigned mode,unsigned key){
         if(!world){
             unpack_sheet(3069);
             tile(0,80,64,0,80,96,64,1);
-        }else{
-            unpack_sheet(3070);
-            tile(0,88,64,0,0,64,16,1);
-            tile(0,0,64,16*((world-1)%4),64+16*((world-1)/4),16,16,1);
-        }
+        }else file_preview(world-1);
         unpack_sheet(3072);
         tile(1,0,0,0,0,256,192,0);
-        for(int i=0;i<3;i++){
+        for(int pass=1;pass<=3;pass++){
+            int i=(slot+pass)%3;
             int x=12+i*76,y=14+(i&1)*54,which=i==slot;
             int k=(key>>(4+i*4))&15;
-            int a=k/3%2*128,b=k%3*80;
+            int frame=k+3*which,base=which?3075:3074;
+            int a=frame/3%2*128,b=frame%3*80;
             unpack_sheet(which?3079:3073);
             tile(1,x-8,(i&1)*54-1,(i&1)*96,(i/2)*96,96,96,1);
-            unpack_sheet((which && k?3077:3074)+k/6);
+            unpack_sheet(base+frame/6);
             tile(1,x,y,a,b,80,72,1);
-            tile(1,x+16,y-8,208,k?248:240,48,8,1);
             if(i){
                 tile(1,x+8,y+20,a+80,b+24*(i-1),48,24,1);
                 tile(1,x+56,y+20,a+80+16*i,b+48,16,24,1);
             }
+            int stars=(key>>(16+3*i))&7;
+            if(stars&2)tile(1,x+32,y+52,a+80,b+48,16,24,1);
+            for(int j=0;j<2;j++)if(stars&(1<<(2*j))){
+                tile(1,x+20+36*j,y+44,a+96,b+72,4,4,1);
+                for(int r=0;r<2;r++)tile(1,x+8+40*j,y+48+8*r,a+48*j+24*r,b+72,24,8,1);
+            }
+            if(frame>=6)unpack_sheet(base);
+            tile(1,x+16,y-8,208,k?248:240,48,8,1);
         }
     }else if(mode==4){
         // Course order on each of the eight world-select sheets.
@@ -328,7 +372,12 @@ void nx_story_frame(unsigned t){
 }
 static UiPixel file_old[192][256],file_target[192][256];
 static int file_slide,file_dir;
-void nx_file_frame(unsigned key){
+void nx_file_frame(unsigned key,unsigned counts,unsigned stars,unsigned score){
+    if(panel_mode==2 && panel_key==key && (counts!=file_counts || stars!=file_stars || score!=file_score))
+        panel_key=~key;
+    file_counts=counts;
+    file_stars=stars;
+    file_score=score;
     if(panel_mode!=2 || panel_key!=key){
         int first=panel_mode!=2;
         file_dir=first || (key&3)==((panel_key&3)+1)%3?1:-1;

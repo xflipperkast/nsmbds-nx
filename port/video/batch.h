@@ -16,6 +16,14 @@ typedef struct {
     bool top;
 } GpuBatch;
 extern GpuBatch batch;
+// Ordinary textured and solid polygons can share the same shader. Decal,
+// toon, shadow and master brightness still need the full scene shader.
+static inline bool batch_can_modulate(void){
+    if(batch.vertices[0].bright>>14)return false;
+    for(unsigned i=9;i<batch.count;i+=3)
+        if(batch.vertices[i].attr&48)return false;
+    return true;
+}
 extern bool gpu_enabled, gpu_frame;
 extern bool wide_course;
 extern bool wide_title;

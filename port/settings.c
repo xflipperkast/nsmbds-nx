@@ -30,11 +30,15 @@ static const struct { const char *key,*name; int min,max,step; } rows[]={
     {"star_coins","Star Coins",0,1,1},
     {"lives","Lives",0,1,1},
     {"room_edges","Shaded room edges",0,1,1},
+    {"save_after_clear","Save after every level",0,1,1},
+    {"skip_intro","Skip intro cutscene",0,1,1},
+    {"party_zoom","Dynamic zoom-out",0,1,1},
+    {"party_contact","Player collision",0,1,1},
     {"mod","Game",0,1,1}
 };
 bool newer_active;
 const char *mod_status;
-int option[OPTION_COUNT]={4,0,0,0,0,1,0,1,100,100,100,0,1,0,1,1,0,0};
+int option[OPTION_COUNT]={4,0,0,0,0,1,0,1,100,100,100,0,1,0,1,1,0,0,0,0,0,0};
 int fps,selection;
 bool menu,course_active;
 unsigned map_active;
@@ -107,7 +111,7 @@ static const struct {const char *name; int count; int ids[CHEAT_COUNT+1];} tabs[
     {"Display",8,{SCALE,LAYOUT,WIDE,ROOM_EDGES,HUD,GAP,SWAP,FILTER}},
     {"Audio",3,{MASTER,MUSIC,EFFECTS}},
     {"Controls & HUD",6,{EDIT_HUD,FPS,CORNER,STARS,LIVES,SKIP}},
-    {"Controller",1,{ITEM}},
+    {"Gameplay",5,{ITEM,AUTO_SAVE,SKIP_INTRO,PARTY_ZOOM,PARTY_CONTACT}},
     {"Mods",1,{MOD}},
     {"Cheats",CHEAT_COUNT+1,{CHEAT_BASE,
 #define CHEAT(id,group,name,note) ROW_##id,
@@ -118,7 +122,8 @@ static const struct {const char *name; int count; int ids[CHEAT_COUNT+1];} tabs[
 enum { TAB_COUNT=sizeof tabs/sizeof *tabs };
 static const char *names[]={"3D resolution","Screen layout","Screen spacing","Swap screens","Screen filtering",
     "FPS counter","FPS counter position","Automatic frame skip","Master volume","Music volume","Sound effects volume",
-    "Widescreen","Level HUD","Use reserve item","Star Coins","Lives","Shaded room edges","Game","Widescreen HUD layout"};
+    "Widescreen","Level HUD","Use reserve item","Star Coins","Lives","Shaded room edges",
+    "Save after every level","Skip intro cutscene","Dynamic zoom-out","Player collision","Game","Widescreen HUD layout"};
 static const char *details[]={
     "Internal resolution for deko3d polygons","Arrange the two DS displays outside widescreen play",
     "Space between stacked screens","Reverse the displays in DS layouts","Choose how the final image is scaled",
@@ -127,6 +132,8 @@ static const char *details[]={
     "Widen the camera in levels and on world maps","Show the reserve item and counters in widescreen",
     "Replaces the selected shortcut during levels","Include collected coins in the level HUD",
     "Include remaining lives in the level HUD","Fill narrow rooms with shaded sides in widescreen",
+    "Save to the active file after clearing a course","Start new files directly on the world map",
+    "Zoom out when Adventure players spread apart","Allow Adventure players to bump and bounce on each other",
     "Left / Right to choose, A to restart","Move, resize or hide level and map elements"
 };
 int page;

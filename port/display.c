@@ -156,9 +156,10 @@ static void draw_scene(int slot,bool capture){
     dkCmdBufDispatchCompute(cmd,(batch.width+15)/16,24,2);
     dkCmdBufBarrier(cmd,DkBarrier_Primitives,DkInvalidateFlags_Shader);
     int scale=gpu_frame && !capture?option[SCALE]:1;
-    // At 4x the widened map already covers 1368x768. Limit overdraw
-    // from the overlapping terrain and scenery without changing courses.
-    if(map && scale>4)scale=4;
+    bool live_title=home_menu.step && !menu && !editor_active;
+    // At 4x both wide scenes already cover the 1280x720 output.
+    bool title=live_title && wide_title && batch.top && batch.width==342;
+    if((map || title) && scale>4)scale=4;
     if(split && scale>SPLIT_SCALE)scale=SPLIT_SCALE;
     DkImageRect main={0,0,0,batch.width*scale,192*scale,1};
     DkImageRect sub={0,MAX_H,0,256,192,1};
@@ -184,7 +185,7 @@ static void draw_scene(int slot,bool capture){
     dkDepthStencilStateDefaults(&depth);
     depth.depthTestEnable=depth.depthWriteEnable=0;
     dkCmdBufBindDepthStencilState(cmd,&depth);
-    if(!fullscreen_course() && !map){
+    if(!fullscreen_course() && !map && !(live_title && batch.top)){
         viewport(sub);
         dkCmdBufDraw(cmd,DkPrimitive_Triangles,3,1,6,0);
     }
@@ -193,11 +194,7 @@ static void draw_scene(int slot,bool capture){
         dkCmdBufDraw(cmd,DkPrimitive_Triangles,3,1,0,0);
     depth.depthTestEnable=depth.depthWriteEnable=1;
     dkCmdBufBindDepthStencilState(cmd,&depth);
-    bool simple=dkShaderIsValid(&modulate) && !(batch.vertices[0].bright>>14);
-    for(unsigned i=9;simple && i<batch.count;i+=3){
-        const GpuVertex *v=&batch.vertices[i];
-        simple=(v->format&0x1c000000) && !(v->attr&48);
-    }
+    bool simple=dkShaderIsValid(&modulate) && batch_can_modulate();
     if(simple){
         pipeline[1]=&modulate;
         dkCmdBufBindShaders(cmd,DkStageFlag_GraphicsMask,pipeline,2);
@@ -284,7 +281,7 @@ static void draw_scene(int slot,bool capture){
     }else{
         dkCmdBufClearColorFloat(cmd,0,15,0.015f,0.020f,0.03f,1);
         dkCmdBufBarrier(cmd,DkBarrier_Full,DkInvalidateFlags_Image);
-        if(home_menu.step && !menu && !editor_active){
+        if(live_title){
             DkImageRect live={0,0,0,1280,720,1};
             dkCmdBufBlitImage(cmd,&target,batch.top?&main:&sub,&view[slot],&live,
                 option[FILTER]?DkBlitFlag_FilterLinear:0,0);
