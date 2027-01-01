@@ -203,6 +203,9 @@ Download the newer xdelta offline patcher zip. and get a2ddba012e5c3c2096d0be57c
 
 ### Newer DS 1.19 (USA)
 
+| Title screen | World 1 map | Course intro | World 1-1 |
+|:---:|:---:|:---:|:---:|
+| ![Mario and Luigi running under the Newer DS logo](docs/screenshots/newer-title.png) | ![Mario on the autumn world map above the World 1 route](docs/screenshots/newer-world-map.png) | ![Course preview and Goldleaf Plains world badge](docs/screenshots/newer-course-intro.png) | ![Mario approaching a Goomba on a leaf-covered hill in World 1-1](docs/screenshots/newer-everbrown-meadow.png) |
 
 - **File select** opens with **A** at the title prompt. Choose a slot with **Left/Right** and press **A** to start.
 - **Character select** opens with **Minus** during the level intro. Choose Mario or Luigi and confirm with **A**.
