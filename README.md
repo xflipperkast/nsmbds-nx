@@ -4,7 +4,7 @@
 
 **New Super Mario Bros. DS, running natively on Nintendo Switch.** Play the campaign in widescreen, bring up to three friends along in Adventure, or build your own courses in the level editor.
 
-[Install](#install) · [Controls](#controls-and-settings) · [Multiplayer](#multiplayer) · [Level editor](#level-editor) · [Mods](#mods) · [Build](#build-from-source)
+[Install](#install) · [Controls](#controls-and-settings) · [Cheats](#cheats) · [Multiplayer](#multiplayer) · [Level editor](#level-editor) · [Mods](#mods) · [Build](#build-from-source)
 
 ![Mario chasing a Mega Mushroom in World 1-1 in widescreen](docs/screenshots/vanilla-widescreen.jpg)
 
@@ -36,10 +36,6 @@ Back up your saves before updating. The port keeps `nsmb.sav`, its previous copy
 
 ## Controls and settings
 
-Open **ZL → Cheats** with **L/R** and press **A** to toggle any of 64 solo course cheats. Conflicting choices replace each other. **Disable all** stops the effects. Toggles reset on restart, but changes to lives, items and scores can carry into your save. Rows marked **AR** adapt effects from the [US Action Replay list](https://www.cheathappens.com/13415-Nintendo_DS-New_Super_Mario_Bros_cheats) to the native engine.
-
-The last 14 cheats let you assign one action to **L** and one to **R** during play. For example, choose **Power wheel** to cycle forms with L and **Parachute** to slow your fall while holding R. Mega form must expire before you can switch forms.
-
 | Action | Default control |
 | --- | --- |
 | Move | **D-pad** or **left stick** |
@@ -67,6 +63,12 @@ Open **ZL → Controls & HUD → Widescreen HUD layout** and press **A**. Use **
 Adventure reserve items move together and retain their individual touch targets. The reserve shortcut still works with the box hidden. Split-screen battles keep their own layout.
 
 ![Display settings with 3D resolution, screen layout and widescreen options](docs/screenshots/display-settings.jpg)
+
+### Cheats
+
+Press **ZL**, use **L/R** to open **Cheats**, then press **A** to toggle a cheat. All 64 cheats are for solo courses. Conflicting choices replace each other. **Disable all** stops the effects. Toggles reset on restart, but changes to lives, items and scores can carry into your save. Rows marked **AR** adapt effects from the [US Action Replay list](https://www.cheathappens.com/13415-Nintendo_DS-New_Super_Mario_Bros_cheats) to the native engine.
+
+The last 14 cheats let you assign one action to **L** and one to **R** during play. For example, choose **Power wheel** to cycle forms with L and **Parachute** to slow your fall while holding R. Mega form must expire before you can switch forms.
 
 ## Multiplayer
 
@@ -106,12 +108,36 @@ Discovery uses UDP broadcast and gameplay uses TCP, both on port 37219. Settings
 
 ## Level editor
 
-Choose **Level Editor** on the Vanilla title menu or press **X**. Pick one of 99 slots with the **D-pad** and **L/R**. Press **A** to edit or **Plus** to play a saved course.
+Choose **Level Editor** on the Vanilla title screen or press **X**. You have **99 course slots**, **121 parts** and **42 scenery presets**. Each course has three rooms you can connect with pipes and vines.
 
-Drag a part from the toolbar onto the grid, or tap it once and draw to place several copies. Press **X** for the 121-part picker. Tap a category or use **L/R** to switch tabs and **ZL/ZR** to change pages. The quick toolbar has 11 pages. Press **Minus** to save, **Plus** to test your draft and **Minus** during play to return to the grid.
+![Grassland course in the level editor with a Star Coin above question blocks, a trail of coins over a pipe and a stepped hill](docs/screenshots/editor-grid.png)
+
+### Build your first course
+
+1. **Pick a slot.** Browse with the **D-pad** and **L/R**. Press **A** to edit an empty slot or **Plus** to play a saved course.
+2. **Lay out a jump.** Drag a pipe from the toolbar onto the ground. Select the coin and draw an arc over the pipe to show players where to jump. With a controller, use **L/R** to choose a tool and **A** to place it.
+3. **Add a reward.** Place a question block, point at it and click the **right stick**. Choose a Super Star or another reward and press **A**.
+4. **Playtest.** Press **Plus** to try the draft without saving. Press **Minus** during play to return to the grid. Use **ZL/ZR** to undo or redo edits.
+5. **Save.** Press **Minus** on the grid to save the current slot. An asterisk means you still have unsaved changes.
+
+| Choose a block reward | Pick an enemy |
+| --- | --- |
+| ![Question block contents with Super Star selected](docs/screenshots/editor-block.png) | ![First page of the Enemies tab with Wiggler selected](docs/screenshots/editor-enemies.png) |
+
+Press **X** to open all six parts categories. Tap a tab or press **L/R** to switch categories and **ZL/ZR** to change pages. The quick toolbar has 11 pages.
+
+### Add a boss fight
+
+Open **X → Bosses**, choose one of 11 encounters and place its pipe in **Main**. During play, stand on the pipe and press **Down** to enter the arena. You can still use **Underground** and **Cloud** for bonus areas.
+
+![Boss picker showing all 11 encounters, with Bowser selected](docs/screenshots/editor-bosses.png)
+
+*These captures use the editor’s desktop test renderer and the optional `Editor.nxa` artwork pack. The Switch uses a different font.*
+
+### Editor reference
 
 <details>
-<summary>Editor controls, room links and block contents</summary>
+<summary>Controls, playtesting and checkpoints</summary>
 
 | While editing | Action |
 | --- | --- |
@@ -130,28 +156,39 @@ Drag a part from the toolbar onto the grid, or tap it once and draw to place sev
 
 During play, press **Minus** to return to the draft. The editor displays the grid while the native engine resets in the background. Finishing the course or dying before a checkpoint also returns to the grid. Place up to two checkpoints just above solid ground in Main. Dying after activation restarts at the last checkpoint. Playtesting uses one player and does not write campaign saves. Save your draft before closing the app.
 
+</details>
+
+<details>
+<summary>Moving parts, slopes, lifts and power-ups</summary>
+
 - Page 4 includes **Move**. Tap a part or press A to pick it up, then tap an empty destination or press A to drop it. B cancels. Undo reverses the whole move. Use Start and Goal to move those markers.
 - For slopes, choose Grassland or Hills. Place a steep or gentle slope on a row of Ground, then paint Ground against the high end. The editor adds the supporting collision tiles at play time.
 - Page 5 includes seven loose power-ups and two moving lifts. Lifts are three tiles wide and travel four tiles up or to the right. Leave space for their paths.
 - Loose Super Stars bounce and can be collected on contact. Stars from blocks and loose Stars use the same invincibility timer and cycling colors.
+
+</details>
+
+<details>
+<summary>Rooms, enemies, pipe links and block contents</summary>
 
 Each course has three 20-row rooms, each 48 to 224 columns wide, with 42 Vanilla scenery presets. Use **Y → Room** and left or right to edit Main, Underground or Cloud. Changing width repositions the goal. Leave two clear tiles for the player, a clear pole and a flat exit runway. Custom rooms can mix enemies from different DS sprite sets.
 
 - **Enemies** has 50 enemy and hazard choices across four pages. Hang Swoops beneath solid tiles. For Skeeter, place **Tools > Water level**. Water, lava and poison each set a surface across the room, so use one liquid per room.
 - To resize an enemy, point at it and **click the right stick** or tap the tool name. Choose **2 to 9 segments** for Pokey or **Small / Giant** for Spike Ball. Use the D-pad or tap a choice to preview it. Press **A** to apply or **B** to cancel. Each placement keeps its size when moved or saved.
 - **Pipes** offers green, red and gold pipes. Choose a Goomba, Bob-omb or Piranha pipe directly, or paint that enemy onto a solid pipe. Leave the mouth clear. Enemy pipes keep their color when you change the enemy.
-- **Bosses** has 11 encounters, including Bowser, Bowser Jr., Dry Bowser and the final duo. Place one boss pipe in Main and press Down on it during play. Each fight has its own arena. Underground and Cloud are still available.
 - A regular green Pipe is solid until linked. In Main, point to any part of it and click the right stick or tap the bottom-left tool name to connect it to Underground and edit that room. Pipes fit a 2 × 3 space and slide up over the floor when placed. Erase any part to remove the whole pipe.
 - In Main, place one **Warp pipe** for Underground and one **Sky vine** for Cloud. Leave the vine column clear. Press Down on the pipe or climb the vine to travel. In either bonus room, move the return pipe with Goal and press Down on it to return.
 - Press **A** again with the matching tool selected to open a placed link or edit a block. For a block, choose a reward and press **A** to confirm. **B** cancels.
 - Place up to three Star Coins across the whole course. Flowers, bushes, decorative mushrooms and fences use the Grassland and Hills tilesets.
 - Point at a placed question block or brick and click the right stick or tap the bottom-left tool name. Both accept a coin, adaptive Mushroom / Fire, Fire Flower, Super Star, 1-Up, Mini Mushroom, Mega Mushroom, Blue Shell, five coins, a vine or multiple coin hits. Bricks can also be empty. A vine inside a block is separate from the Sky vine room link.
 
-Courses live in `Levels/01.nxl` through `Levels/99.nxl` next to the NRO. Saving again keeps the previous version as a `.bak`. Back up this folder with your saves. Custom courses use the installed ROM for scenery and never replace its levels.
-
 </details>
 
-## Mods (UNTESTED CAN HAVE MANY BUGS)
+**Course backups.** Courses live in `Levels/01.nxl` through `Levels/99.nxl` next to the NRO. Saving again keeps the previous version as a `.bak`. Back up this folder with your saves. Custom courses use the installed ROM for scenery and never replace its levels.
+
+## Mods
+
+> **Experimental.** Newer DS support is untested. Save your progress before switching games.
 
 1. Keep the original `nsmb.nds` beside the NRO. Place the USA **Newer DS 1.19** patch at `Mods/NewerDS.xdelta`.
 2. Press **ZL**, switch to **Mods** with **L/R**, choose **Newer DS 1.19** with **Left/Right** and press **A** to restart. Save first or you’ll lose unsaved progress.
