@@ -25,6 +25,7 @@ static unsigned paired,course_frames,last_course_tick,visible_ticks,hidden_ticks
 static unsigned startup,arena;
 static unsigned sprite_edges;
 static unsigned adventure;
+static unsigned title_state;
 unsigned nx_portraits;
 static int newer_test;
 static int newer_replay;
@@ -221,7 +222,8 @@ static int edit_test,edit_active,edit_room,edit_visits,edit_checks;
 static Level edit_level;
 unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
     if(event==16){
-        if(!edit_test || !a)return 0;
+        title_state=a;
+        if(!edit_test || (a&255)!=2)return 0;
         level_new(&edit_level);
         Room *r=edit_level.rooms;
         r->theme=edit_test-1;
@@ -349,6 +351,7 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
     if(event==7){sound_commands(a);commands++;}
     if(event==1){
         split_course=b && vs_test==1 && gpu_enabled;
+        wide_title=(title_state&255) && !b && gpu_enabled && !(IO32(0x64)>>31);
         wide_course=split_course || ((b || ((const uint32_t*)c)[11]) && gpu_enabled && getenv("NSMB_WIDE_TEST"));
         video_lines(b,(const uint32_t*)c);
         int16_t pcm[1600];
@@ -690,6 +693,35 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
             int failure=nx_party_probe(frames-300);
             if(failure)_Exit(failure);
         }
+        if(getenv("NX_TITLE_IDLE")){
+            static unsigned animated,previous,changes;
+            if((title_state&255)==2 && frames%60==0){
+                unsigned polys=gx3d_displayed()->polygon_count;
+                if(gpu_frame && (!batch.top || batch.width!=342))_Exit(167);
+                fprintf(stderr,"idle title %u polygons %u\n",frames,polys);
+                if(gpu_frame){
+                    static unsigned input[LAYER_BYTES/4];
+                    LayerBounds bounds;
+                    upload_layers(video_snapshot(),input,&bounds,false);
+                    if(input[0x2600/4]!=342 || input[0x2624/4])_Exit(168);
+                    unsigned hash=0;
+                    for(unsigned y=0;y<192;y++)for(unsigned x=256;x<342;x++)
+                        hash=hash*33+batch.pixels[y*342+x];
+                    if(previous && previous!=hash)changes++;
+                    previous=hash;
+                    if(batch.count>300)animated++;
+                    if(frames==840 && !animated)_Exit(170);
+                    if(getenv("NX_TITLE_DUMP")){
+                        char path[64];
+                        snprintf(path,sizeof path,"wide-title-%u.rgba",frames);
+                        FILE *out=fopen(path,"wb");
+                        if(!out || fwrite(batch.pixels,4,342*192*2,out)!=342*192*2 || fclose(out))_Exit(169);
+                    }
+                }
+            }
+            if(frames>=limit)_Exit(animated<2 || changes<2?166:0);
+            return 0;
+        }
         if(frames>=limit){
             if(nx_world2_test && nx_world2_test!=3)_Exit(116);
             if(nx_tower_test && nx_tower_test!=4)_Exit(107);
@@ -763,6 +795,17 @@ unsigned host(unsigned event,unsigned a,unsigned b,unsigned c){
         }
         if(mini){
             if(!startup){
+                if(getenv("NX_HOME_TEST")){
+                    // Visit all five rows, then tap the Minigames pipe.
+                    if(frames>=210 && frames<=310 && frames%20==10){
+                        unsigned row=(frames-210)/20;
+                        if((title_state&255)!=2 || ((title_state>>8)&255)!=(row<5?row:3))_Exit(165);
+                        if(row<4)return 128;
+                        if(row==4)return 64;
+                        *(unsigned*)a=0x10000 | 144<<8 | 132;
+                    }else *(unsigned*)a=0;
+                    return 0;
+                }
                 if(frames==210 || frames==252)return 128;
                 return frames>=300 && frames<304;
             }

@@ -191,22 +191,24 @@ pipe_badge:
 }
 static void canvas(void){
     char text[96];
-    const uint32_t mint=0x75ceb2ff;
-    box(0,0,1280,720,0,0x263855ff);
-    box(0,0,1280,77,0,mint);
+    editor_wall(0,77,1280,575);
+    party_panel(0,0,1274,71,3);
+    box(0,77,1280,6,0,gold);
+    box(0,648,1280,72,0,0x13346aff);
+    box(0,648,1280,4,0,gold);
     button(10,6,175,65,paper);
     snprintf(text,sizeof text,"%s %02d%s",room_names[area],slot+1,dirty?" *":"");
     label(97,33,area==1?16:20,ink,text,true);
     label(97,55,15,ink,themes[course.theme].name,true);
     for(int i=0;i<11;i++){
         int id=bar_tool(bar_index(tool)/BAR*BAR+i),x=196+i*80;
-        box(x,7,72,65,13,id==tool?ink:0x459786ff);
-        box(x+2,9,68,59,11,id==tool?gold:paper);
+        button(x,7,72,65,id==tool?gold:paper);
         part(x+15,16,id,44,false);
     }
     button(1077,9,66,61,paper);
     snprintf(text,sizeof text,"%d/%d",bar_index(tool)/BAR+1,TOOL_COUNT/BAR);label(1110,46,19,ink,text,true);
-    button(1153,8,116,63,gold);label(1211,46,21,ink,"X  All",true);
+    editor_pipe(1153,7,127,64,1);
+    menu_word("X All",1184,25,84,29,LETTER_WHITE);
     landscape(course.theme,GX,GY,VISIBLE*CELL,HIGH*CELL,scroll*6);
     // Tint only the grid lines so scenery stays readable through the grid.
     for(int y=0;y<HIGH*CELL;y++){
@@ -265,7 +267,8 @@ static void canvas(void){
     label(1210,607,21,ink,"Exit",true);label(1210,630,14,ink,"L stick",true);
     snprintf(text,sizeof text,"L   %s   R",tools[tool]);label(135,681,19,paper,text,true);
     box(270,663,760,11,5,0x122239ff);
-    box(270+scroll*760/course.width,660,VISIBLE*760/course.width,17,7,mint);
+    box(270+scroll*760/course.width,660,VISIBLE*760/course.width,17,3,0x5ae056ff);
+    box(270+scroll*760/course.width,661,VISIBLE*760/course.width,3,0,0xc0ff80ff);
     box(270+course.sx*760/course.width,658,4,21,0,paper);
     box(270+course.gx*760/course.width,658,4,21,0,gold);
     snprintf(text,sizeof text,"%d / %d",cx+1,course.width);label(1150,680,20,paper,text,true);

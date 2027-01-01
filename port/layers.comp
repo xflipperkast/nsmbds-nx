@@ -125,7 +125,7 @@ void main(){
     width=engine==0?mainWidth:256;
     int u=int(gl_GlobalInvocationID.x);
     if(u>=width)return;
-    x=u-(width-256)/2;y=int(gl_GlobalInvocationID.y);
+    x=u-(engine==0?word(0x2624):0);y=int(gl_GlobalInvocationID.y);
     int offset=y*width+u+(engine==0?0:mainWidth*384);
     dc=word(io);pal=0x1100+engine*1024;
     int display=(dc>>16)&3;

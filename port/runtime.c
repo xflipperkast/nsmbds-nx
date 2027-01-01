@@ -38,9 +38,11 @@ int nx_save(u32 src,u32 dst,u32 len,u32 type){
 }
 u32 nx_course,nx_wide,nx_second,nx_match;
 u32 nx_custom,nx_level[4096],nx_terrain[4096];
-unsigned nx_edit(unsigned visible){
+unsigned nx_home(unsigned step,unsigned row,unsigned slide,unsigned press){
     if(nx_newer || nx_custom)return 0;
-    nx_custom=host(16,visible,(u32)nx_level,(u32)nx_terrain);
+    // Send the native title state alongside the editor course buffers.
+    unsigned state=step?step|(row<<8)|(slide<<16)|(press<<24):0;
+    nx_custom=host(16,state,(u32)nx_level,(u32)nx_terrain);
     return nx_custom;
 }
 unsigned nx_warp,nx_lost;
@@ -84,7 +86,6 @@ unsigned nx_mode(unsigned unused){
 extern const u8 nx_icons[];
 static u8 life_tiles[10944];
 void nx_hud_data(const void *tiles,const void *palette){
-    if(!nx_party)return;
     const u8 *src=tiles;
     memcpy(life_tiles,src,20*32);
     memcpy(life_tiles+640,src+114*32,22*32);
@@ -133,7 +134,24 @@ u32 nx_castle_bg[2];
 extern signed char gSlotPowers[];
 // 1 during map events, 2 when selectable, 3..10 while browsing.
 u32 nx_map,nx_map_pressed;
-static u32 scroll[13];
+// The host returns two cheat bitfields after the display snapshot.
+static u32 scroll[15];
+u32 nx_cheats[2],nx_cheat_frame;
+#include "cheats.h"
+u32 nx_cheat_input(u32 keys,u32 jump,u32 run){
+    if(ACTIVE_CHEAT(RUN))keys|=2048;
+    if(ACTIVE_CHEAT(NORUN))keys&=~run;
+    if(ACTIVE_CHEAT(TURBO))keys=(keys&~run)|(nx_cheat_frame%6<3?2048:0);
+    if(ACTIVE_CHEAT(AUTO))keys=(keys&~1u)|(nx_cheat_frame%20<2);
+    if(ACTIVE_CHEAT(NOJUMP))keys&=~jump;
+    if(ACTIVE_CHEAT(MIRROR))keys=(keys&~48u)|((keys&16)<<1)|((keys&32)>>1);
+    if(ACTIVE_CHEAT(VERTICAL))keys=(keys&~192u)|((keys&64)<<1)|((keys&128)>>1);
+    if(ACTIVE_CHEAT(RIGHT))keys=(keys&~32u)|16;
+    if(ACTIVE_CHEAT(LEFT))keys=(keys&~16u)|32;
+    if(ACTIVE_CHEAT(NODOWN))keys&=~128u;
+    if(ACTIVE_CHEAT(NOUP))keys&=~64u;
+    return keys;
+}
 void nx_lines(const void *bg1,const void *bg3){
     scroll[0]=(u32)bg1;
     scroll[1]=(u32)bg3;
@@ -150,8 +168,9 @@ void nx_frame(void){
     scroll[5]=nx_course && nx_party?nx_party<<24|nx_lives[1]|nx_lives[2]<<8|nx_lives[3]<<16|
         (nx_dead<<27)|(nx_boss<<31)|((gLivesRemaining[0]==0)<<7):0;
     scroll[6]=(u32)life_tiles;
-    if(scroll[5]){
+    if(nx_course){
         life_tiles[2052]=gSlotStoredPowers[0];
+        if(nx_match)life_tiles[2053]=gSlotStoredPowers[1];
         for(unsigned i=1;i<nx_party;i++)life_tiles[2052+i]=nx_reserve[i];
     }
     scroll[7]=(gLivesRemaining[0]&127)|(nx_boss<<7);
@@ -162,6 +181,9 @@ void nx_frame(void){
     scroll[11]=nx_course || nx_demo || panel_mode?0:nx_map;
     scroll[12]=nx_course && nx_wide && !nx_demo && !nx_match && (u32)gCurrentSlot<2?nx_border[gCurrentSlot]:0;
     nx_keys=host(1,(u32)&nx_touch,nx_demo?0:nx_course,(u32)scroll);
+    for(unsigned i=0;i<2;i++)
+        nx_cheats[i]=nx_course && !nx_demo && !nx_match && !nx_party?scroll[13+i]:0;
+    nx_cheat_frame++;
     if(nx_demo==1){
         // Keep real controls out of the demonstration course.
         nx_title_input=(nx_keys&9) | (nx_touch?1:0);

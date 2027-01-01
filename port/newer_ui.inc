@@ -1,5 +1,6 @@
 // Patch-only ENPG sheets. Coordinates and file groups follow the Newer
 // Team's FileSel, NewTS and CRSIN layouts. Pixels remain RGB555 on upload.
+#include "lz10.h"
 typedef uint16_t UiPixel;
 // The third plane carries 5-bit title and story opacity for the main screen.
 static UiPixel panels[3][192][256];
@@ -13,22 +14,7 @@ static const u8 *newer_file(unsigned id){
 }
 static int unpack_sheet(unsigned id){
     if(id<2088 || id>=3149)return 0;
-    const u8 *src=newer_file(id);
-    unsigned size=(src[3]<<16)|(src[2]<<8)|src[1];
-    if(src[0]!=16 || size>sizeof sheet)return 0;
-    src+=4;
-    unsigned pos=0;
-    while(pos<size){
-        int bits=*src++;
-        for(int mask=128;mask && pos<size;mask>>=1){
-            if(!(mask&bits)){sheet[pos++]=*src++;continue;}
-            unsigned pair=(src[0]<<8)|src[1],back=(pair&4095)+1;
-            src+=2;
-            if(back>pos)return 0;
-            for(unsigned k=3+(pair>>12);k && pos<size;k--,pos++)sheet[pos]=sheet[pos-back];
-        }
-    }
-    return size;
+    return unpack_lz10(newer_file(id),sheet,sizeof sheet);
 }
 static void tile(int screen,int x,int y,int sx,int sy,int w,int h,int transparent){
     const UiPixel *pal=(const UiPixel*)(sheet+65536);

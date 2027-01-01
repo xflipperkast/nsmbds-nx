@@ -185,7 +185,8 @@ NX_REVERSE_ROSTER=1 NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 
 for players in 2 3 4; do
     NSMB_BATCH_TEST=1 NSMB_WIDE_TEST=1 timeout 60 ./game "$rom" 4100 adventure "$players"
 done
-NSMB_BATCH_TEST=1 timeout 45 ./game "$rom" 1200 mini
+NX_HOME_TEST=1 NSMB_BATCH_TEST=1 timeout 45 ./game "$rom" 1200 mini
+NX_TITLE_IDLE=1 NSMB_BATCH_TEST=1 timeout 45 ./game "$rom" 1800
 NX_LUIGI_FIRST=1 NSMB_BATCH_TEST=1 timeout 60 ./game "$rom" 6000 split 2>split-luigi.log
 NSMB_BATCH_TEST=1 timeout 60 ./game "$rom" 6000 split 2>split.log
 for arena in 1 2 3 4; do

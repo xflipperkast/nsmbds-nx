@@ -18,6 +18,7 @@ typedef struct {
 extern GpuBatch batch;
 extern bool gpu_enabled, gpu_frame;
 extern bool wide_course;
+extern bool wide_title;
 extern bool split_course;
 extern const uint16_t *split_tiles;
 void video_lines(unsigned course,const uint32_t *scroll);

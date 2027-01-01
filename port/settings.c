@@ -2,6 +2,16 @@
 #include <stdio.h>
 #include <string.h>
 
+uint32_t cheat_bits[2];
+static const struct {const char *group,*name,*note;} cheats[]={
+#define CHEAT(id,group,name,note) {group,name,note},
+#include "cheats.def"
+#undef CHEAT
+};
+enum { CHEAT_COUNT=CHEAT_END-CHEAT_BASE-1 };
+_Static_assert(CHEAT_COUNT<=sizeof cheat_bits*8,"Expand the host and game cheat bitfields");
+static bool enabled(int k){return (cheat_bits[k/32]>>(k%32))&1;}
+
 static const struct { const char *key,*name; int min,max,step; } rows[]={
     {"resolution","3D SCALE",1,8,1},
     {"layout","LAYOUT",0,4,1},
@@ -33,12 +43,19 @@ int versus_mode,split_eye;
 uint32_t split_marker;
 bool fullscreen_course(void){return course_active && !versus_mode && option[WIDE];}
 static const char file[]="NSMBDS_NX.ini";
+typedef struct { int x,y,size,hidden; } Placement;
+static Placement placements[HUD_COUNT]; // center in pixels + 1, zero uses native position
 void settings_load(void){
     FILE *f=fopen(file,"r");
     if(!f)return;
     char line[96],key[40];
     int v;
     while(fgets(line,sizeof line,f)){
+        int id,x,y,size,hidden;
+        if(sscanf(line,"hud_layout_%d=%d,%d,%d,%d",&id,&x,&y,&size,&hidden)==5 &&
+           (unsigned)id<HUD_COUNT && (unsigned)x<=1281 && (unsigned)y<=721 &&
+           (!size || (size>=50 && size<=(id==HUD_WORLD?180:200) && size%10==0)) && (unsigned)hidden<=1)
+            placements[id]=(Placement){x,y,size,hidden};
         if(sscanf(line,"%39[^=]=%d",key,&v)!=2)continue;
         for(int i=0;i<MOD;i++)
             if(!strcmp(rows[i].key,key)&&v>=rows[i].min&&v<=rows[i].max)option[i]=v;
@@ -49,10 +66,25 @@ bool settings_save(void){
     FILE *f=fopen(file,"w");
     if(!f)return false;
     for(int i=0;i<MOD;i++)fprintf(f,"%s=%d\n",rows[i].key,option[i]);
+    for(int i=0;i<HUD_COUNT;i++){
+        Placement p=placements[i];
+        fprintf(f,"hud_layout_%d=%d,%d,%d,%d\n",i,p.x,p.y,p.size,p.hidden);
+    }
     bool ok=!ferror(f);
     return fclose(f)==0 && ok;
 }
 void settings_change(int d){
+    if(selection>=CHEAT_BASE){
+        if(selection==CHEAT_BASE){memset(cheat_bits,0,sizeof cheat_bits);return;}
+        int k=selection-CHEAT_BASE-1;
+        if(strcmp(cheats[k].group,"-"))
+            for(int j=0;j<CHEAT_COUNT;j++)
+                if(j!=k && !strcmp(cheats[k].group,cheats[j].group))
+                    cheat_bits[j/32]&=~(1u<<(j%32));
+        cheat_bits[k/32]^=1u<<(k%32);
+        return;
+    }
+    if(selection==EDIT_HUD)return;
     mod_status=NULL;
     int i=selection;
     int v=option[i]+d*rows[i].step;
@@ -71,16 +103,22 @@ Screen screen_bounds(int i){
     return i==layout?(Screen){0,0,960,720}:(Screen){960,240,320,240};
 }
 
-static const struct {const char *name; int count; int ids[9];} tabs[]={
+static const struct {const char *name; int count; int ids[CHEAT_COUNT+1];} tabs[]={
     {"Display",8,{SCALE,LAYOUT,WIDE,ROOM_EDGES,HUD,GAP,SWAP,FILTER}},
     {"Audio",3,{MASTER,MUSIC,EFFECTS}},
-    {"Controls & HUD",5,{FPS,CORNER,STARS,LIVES,SKIP}},
+    {"Controls & HUD",6,{EDIT_HUD,FPS,CORNER,STARS,LIVES,SKIP}},
     {"Controller",1,{ITEM}},
-    {"Mods",1,{MOD}}
+    {"Mods",1,{MOD}},
+    {"Cheats",CHEAT_COUNT+1,{CHEAT_BASE,
+#define CHEAT(id,group,name,note) ROW_##id,
+#include "cheats.def"
+#undef CHEAT
+    }}
 };
+enum { TAB_COUNT=sizeof tabs/sizeof *tabs };
 static const char *names[]={"3D resolution","Screen layout","Screen spacing","Swap screens","Screen filtering",
     "FPS counter","FPS counter position","Automatic frame skip","Master volume","Music volume","Sound effects volume",
-    "Widescreen","Level HUD","Use reserve item","Star Coins","Lives","Shaded room edges","Game"};
+    "Widescreen","Level HUD","Use reserve item","Star Coins","Lives","Shaded room edges","Game","Widescreen HUD layout"};
 static const char *details[]={
     "Internal resolution for deko3d polygons","Arrange the two DS displays outside widescreen play",
     "Space between stacked screens","Reverse the displays in DS layouts","Choose how the final image is scaled",
@@ -89,11 +127,11 @@ static const char *details[]={
     "Widen the camera in levels and on world maps","Show the reserve item and counters in widescreen",
     "Replaces the selected shortcut during levels","Include collected coins in the level HUD",
     "Include remaining lives in the level HUD","Fill narrow rooms with shaded sides in widescreen",
-    "Left / Right to choose, A to restart"
+    "Left / Right to choose, A to restart","Move, resize or hide level and map elements"
 };
 int page;
 void settings_page(int d){
-    page=(page+5+d)%5;
+    page=(page+TAB_COUNT+d)%TAB_COUNT;
     selection=tabs[page].ids[0];
 }
 static int current_row(void){
@@ -186,11 +224,34 @@ static void label(int x,int y,int size,uint32_t c,const char *s,bool center){
 }
 #endif
 static const uint32_t white=0xf2f7ffff,muted=0x9cadbdff,accent=0x79efd1ff;
+#include "menu_art.inc"
+#include "home.inc"
 #include "party_select.inc"
+#include "hud_layout.inc"
+void reserve_art(ReserveArt *art){
+    memset(art,0,sizeof *art);
+    for(int i=0;i<4;i++)badge_pixels(i,art->badge[i]);
+    // Grey lettering with a one-pixel black outline on the 38-dot disc.
+    static const char letters[7][25]={
+        "IIII                    ",
+        "IIII  II                ",
+        "III   II   IIII IIIIIIII",
+        "III IIIII II  I II II II",
+        "II    II  IIIII II II II",
+        "II    II  II    II II II",
+        "II    II   IIII II II II"
+    };
+    for(int y=0;y<7;y++)for(int x=0;x<24;x++)if(letters[y][x]=='I'){
+        for(int v=y;v<=y+2;v++)for(int u=x;u<=x+2;u++)
+            if(!art->item[v][u])art->item[v][u]=color(0x000000ff);
+        art->item[y+1][x+1]=color(0x888888ff);
+    }
+}
 static const char *value_text(int i,char *s){
     static const char *layouts[]={"Top large","Bottom large","Stacked","Top only","Bottom only"};
     static const char *corners[]={"Top left","Top right","Bottom left","Bottom right"};
     static const char *buttons[]={"ZR","Right stick click","Left stick click"};
+    if(i==EDIT_HUD)return "A   Edit";
     int v=option[i];
     switch(i){
     case SCALE:snprintf(s,40,"%dx   %d x %d",v,256*v,192*v);return s;
@@ -207,6 +268,7 @@ static const char *value_text(int i,char *s){
 // Match the supplied MKDS Switch overlay's geometry, palette and tab navigation.
 void settings_draw(uint32_t *pixels){
     surface=pixels;
+    if(hud_editing){hud_preview();return;}
     if(menu && party_select.mode){draw_multiplayer();return;}
     if(!menu){
         char s[32];
@@ -226,7 +288,7 @@ void settings_draw(uint32_t *pixels){
     label(163,138,42,white,"Settings",false);
     box(162,162,956,1,0,0x364459ff);
     box(392,187,1,381,0,0x364459ff);
-    for(int i=0;i<5;i++){
+    for(int i=0;i<TAB_COUNT;i++){
         int y=199+44*i;
         if(i==page){
             box(162,y,208,40,12,0x243b4aff);
@@ -251,6 +313,13 @@ void settings_draw(uint32_t *pixels){
         }
     }
     label(420,217,30,white,tabs[page].name,false);
+    if(selection>=CHEAT_BASE){
+        int total=0;
+        for(int k=0;k<CHEAT_COUNT;k++)total+=enabled(k);
+        char status[64];
+        snprintf(status,sizeof status,"Solo only    %d active    %d / %d",total,current_row(),CHEAT_COUNT);
+        label(766,215,18,accent,status,false);
+    }
     int n=tabs[page].count,start=current_row()-2;
     if(start>n-5)start=n-5;
     if(start<0)start=0;
@@ -260,13 +329,21 @@ void settings_draw(uint32_t *pixels){
         box(415,y,702,61,13,on?0x446977ff:0x202c3dff);
         box(416,y+1,700,59,12,on?0x263e4dff:0x1b2739ff);
         box(863,y+10,234,41,10,on?0x152a38ff:0x111a2aff);
+        if(i>=CHEAT_BASE){
+            int k=i-CHEAT_BASE-1;
+            bool active=k>=0 && enabled(k);
+            label(437,y+25,20,active?accent:white,k<0?"Disable all":cheats[k].name,false);
+            label(437,y+46,15,muted,k<0?"Session only. Saved progress can still change.":cheats[k].note,false);
+            label(980,y+37,18,active?accent:white,k<0?"Reset":active?"On":"Off",true);
+            continue;
+        }
         label(437,y+25,20,white,names[i],false);
         label(437,y+46,15,muted,details[i],false);
         char s[40];
         const char *value=value_text(i,s);
         label(980,y+37,18,on?accent:white,value,true);
         (void)value;
-        if(on){
+        if(on && i!=EDIT_HUD){
             label(878,y+37,19,accent,"<",false);
             label(1073,y+37,19,accent,">",false);
         }
@@ -286,7 +363,7 @@ void settings_draw(uint32_t *pixels){
     box(162,583,956,1,0,0x364459ff);
     label(163,617,19,muted,"L / R   Tabs",false);
     label(418,617,19,muted,"D-pad   Navigate",false);
-    label(649,617,19,muted,selection==MOD?"A   Restart":"A   Change",false);
+    label(649,617,19,muted,selection==MOD?"A   Restart":selection==EDIT_HUD?"A   Edit":"A   Change",false);
     label(907,617,19,accent,"B   Resume",false);
 }
 

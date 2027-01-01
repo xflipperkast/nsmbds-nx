@@ -27,15 +27,18 @@
 sdmc:/switch/NSMBDS_NX/
 ├── NSMBDS_NX.nro
 ├── nsmb.nds
-├── Editor.nxa   (optional)
-└── Party.nxa    (optional)
+└── Editor.nxa   (optional)
 ```
 
-The NRO includes the original DS icon. Keep the ROM beside it to play. The optional artwork files add course previews to the editor and character portraits to player selection. Update Editor.nxa with the NRO to see the new enemy and boss thumbnails.
+The NRO includes the original DS icon. Keep the ROM beside it to play. The widescreen title and player select use the game’s scenery and HUD portraits. You can leave an older `Party.nxa` in place. The game ignores it. Update `Editor.nxa` with the NRO to see course previews and enemy and boss thumbnails in the editor.
 
 Back up your saves before updating. The port keeps `nsmb.sav`, its previous copy `nsmb.bak`, settings and `NSMBDS_NX.log` beside the NRO. If the game stops, save the log before relaunching.
 
 ## Controls and settings
+
+Open **ZL → Cheats** with **L/R** and press **A** to toggle any of 64 solo course cheats. Conflicting choices replace each other. **Disable all** stops the effects. Toggles reset on restart, but changes to lives, items and scores can carry into your save. Rows marked **AR** adapt effects from the [US Action Replay list](https://www.cheathappens.com/13415-Nintendo_DS-New_Super_Mario_Bros_cheats) to the native engine.
+
+The last 14 cheats let you assign one action to **L** and one to **R** during play. For example, choose **Power wheel** to cycle forms with L and **Parachute** to slow your fall while holding R. Mega form must expire before you can switch forms.
 
 | Action | Default control |
 | --- | --- |
@@ -59,11 +62,15 @@ In Settings, use **L/R** to switch tabs, **Up/Down** to select a setting and **L
 - **3D scale** ranges from **1× to 8×**. The widescreen world map uses up to **4×** and split screen uses up to **5×**.
 - **Audio** lets you adjust the music and sound effects separately.
 
+Open **ZL → Controls & HUD → Widescreen HUD layout** and press **A**. Use **L/R** to cycle through lives, Star Coins, reserve items, course progress, map lives, world select and map hints. Drag a box or move it with the **D-pad**. **ZL/ZR** shrink or enlarge it, **X** hides or shows it and **Y** restores its default layout. Press **B** twice to close the editor and save settings.
+
+Adventure reserve items move together and retain their individual touch targets. The reserve shortcut still works with the box hidden. Split-screen battles keep their own layout.
+
 ![Display settings with 3D resolution, screen layout and widescreen options](docs/screenshots/display-settings.jpg)
 
 ## Multiplayer
 
-Choose **Multiplayer** on the title screen. For local play, press **L + R** on each full controller or **SL + SR** on each sideways Joy-Con. If the game shows pairing instructions, open **HOME → Controllers → Change Grip/Order**, then return and press **A** on controller 1.
+Choose **Mario Vs. Luigi** on the widescreen title menu to open Multiplayer. For local play, press **L + R** on each full controller or **SL + SR** on each sideways Joy-Con. If the game shows pairing instructions, open **HOME → Controllers → Change Grip/Order**, then return and press **A** on controller 1.
 
 | Mode | Players | How you play |
 | --- | --- | --- |
@@ -77,7 +84,7 @@ Choose **Multiplayer** on the title screen. For local play, press **L + R** on e
 
 ### Adventure
 
-Pick Mario, Luigi, Waluigi or Wario with **Left/Right**. Press **A** to ready up or **B** to change your choice. Once everyone is ready, P1 presses **A** or **Plus** to choose a file. P1 can also press **X** to pair controllers again.
+Pick Mario, Luigi, Waluigi or Wario with **Left/Right**. Press **A** or tap **OK** to ready up. A red and yellow frame means you’re ready. Press **B** or tap **Quit** to change your choice. Once everyone is ready, P1 presses **A** or **Plus** to choose a file. P1 can also press **X** to pair controllers again.
 
 - **Items and lives** belong to each player. A block checks the power of whoever hit it. A 1-Up goes to whoever collects it. Use your own reserve button or tap your numbered icon in widescreen.
 - **Teamwork** lets you bounce off teammates without hurting them. Mega players pass through the group. Kicked or thrown Koopa shells can still hit teammates.
@@ -99,7 +106,7 @@ Discovery uses UDP broadcast and gameplay uses TCP, both on port 37219. Settings
 
 ## Level editor
 
-Press **X** on the Vanilla title menu or tap the gold pencil. Pick one of 99 slots with the **D-pad** and **L/R**. Press **A** to edit or **Plus** to play a saved course.
+Choose **Level Editor** on the Vanilla title menu or press **X**. Pick one of 99 slots with the **D-pad** and **L/R**. Press **A** to edit or **Plus** to play a saved course.
 
 Drag a part from the toolbar onto the grid, or tap it once and draw to place several copies. Press **X** for the 121-part picker. Tap a category or use **L/R** to switch tabs and **ZL/ZR** to change pages. The quick toolbar has 11 pages. Press **Minus** to save, **Plus** to test your draft and **Minus** during play to return to the grid.
 
@@ -172,12 +179,11 @@ The build produces `build/NSMBDS_NX/NSMBDS_NX.nro` and embeds the icon from your
 <details>
 <summary>Linux test build, optional artwork and source layout</summary>
 
-Use a host compiler with 32-bit support. Run the tests first, then generate the optional editor and character artwork from your own files.
+Use a host compiler with 32-bit support. Run the tests first, then generate the optional editor artwork from your own files.
 
 ```sh
 bash port/test.sh
 bash port/editor_art.sh
-bash port/party_art.sh
 ```
 
 Set `NSMB_TEST_LAN=1` for the two-process LAN test. See the [build notes](port/README.md) for dependencies and patch locations.

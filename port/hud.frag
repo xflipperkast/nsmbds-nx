@@ -21,8 +21,36 @@ bool glyph(int n,vec2 p){
     if(q.x<0||q.y<0||q.x>=3||q.y>=5)return false;
     return (bits&(1<<(14-q.x-q.y*3)))!=0;
 }
+// Quantize both rings to the same 38-dot grid as the empty caption.
+vec4 disc(vec2 d,float radius){
+    vec2 dotPos=floor(d*(19.0/radius))+0.5;
+    float r=length(dotPos);
+    if(r>19.0)discard;
+    if(r>18.0)return vec4(0,104,56,255)/255.0;
+    if(r>16.0)return vec4(56,184,120,255)/255.0;
+    return vec4(248,248,248,255)/255.0;
+}
+layout(std430,binding=1) readonly buffer LifeArt { uint art[2736]; uint badge[2088]; uint caption[234]; };
+vec4 reserveBox(vec2 d,int i,bool showBadge,int power){
+    if(showBadge){
+        ivec2 b=ivec2(floor(d/1.125+vec2(14.5,51.0)));
+        if(b.x>=0 && b.x<29 && b.y>=0 && b.y<18){
+            vec4 tag=unpackUnorm4x8(badge[i*522+b.y*29+b.x]);
+            if(tag.a>0.0)return tag;
+        }
+    }
+    float radius=showBadge?44.0:59.0;
+    vec4 base=disc(d,radius);
+    if(power==0){
+        ivec2 q=ivec2(floor(d*(19.0/radius)+vec2(13,5)));
+        if(q.x>=0 && q.x<26 && q.y>=0 && q.y<9){
+            vec4 c=unpackUnorm4x8(caption[26*q.y+q.x]);
+            if(c.a>0.0)return c;
+        }
+    }
+    return base;
+}
 vec4 arena(vec2 p){
-    vec4 trim=(info.z&65536u)==0u?vec4(0.9,0.12,0.21,1):vec4(0.04,0.7,0.29,1);
     vec4 dark=vec4(0.03,0.05,0.12,0.85);
     if(p.y<2.0 || p.y>=358.0)return dark;
     // The top 32 DS rows are outside the arena crop. Reposition both
@@ -46,7 +74,13 @@ vec4 arena(vec2 p){
         if(c.r<0.44 || max(c.r,c.g)-c.b>0.12 || c.b-c.r>0.18)return c;
     }
     vec2 d=p-vec2(1231,310);
-    if(length(d)<44.0)return length(d)<40.0?readSub(ivec2(vec2(216,152)+d*0.75)):trim;
+    if(abs(d.x)<46.0 && d.y>=-58.0 && d.y<46.0){
+        int seat=int((info.z>>16)&1u);
+        int power=int(art[513]>>(8*seat))&255;
+        // Versus uses a separate animated sub-screen sprite sheet.
+        if(power!=0 && length(d)<36.0)return readSub(ivec2(vec2(216,152)+d*0.75));
+        return reserveBox(d,seat,true,power);
+    }
     if(info.w!=0u){
         bool p1=(info.z&65536u)!=0u;
         vec4 tag=p1?vec4(1,0.1,0.14,1):vec4(0.03,0.88,0.26,1);
@@ -61,7 +95,6 @@ vec4 arena(vec2 p){
 }
 // The DS life counter uses 4bpp OBJ tiles, including four OAM pieces for
 // each portrait. The two patched portraits have their own palette.
-layout(std430,binding=1) readonly buffer LifeArt { uint art[]; };
 vec4 obj(int tile,ivec2 p,int width,int pal,vec4 bg){
     int row=8*(tile+(p.y/8)*width+p.x/8)+(p.y&7);
     int idx=int(art[row]>>((p.x&7)*4))&15;
@@ -136,29 +169,21 @@ void main(){
         return;
     }
     if((info.z&4u)!=0u && p.x<240.0){result=lifeRow(p,ink);return;}
-    if((info.z&16u)!=0u && p.y>590.0){
-        int count=int((info.w>>24)&7u);
-        int i=int(floor((p.x-1272.0)/96.0))+count;
+    if(p.y>590.0){
+        bool party=(info.z&16u)!=0u;
+        int count=party?int((info.w>>24)&7u):1;
+        int i=party?int(floor((p.x-1272.0)/96.0))+count:0;
         if(i<0 || i>=count)discard;
-        vec2 d=p-vec2(1224-96*(count-1-i),661);
-        if(length(d)>44.0 && !(abs(d.x)<16.0 && d.y>= -58.0 && d.y< -36.0))discard;
+        vec2 d=p-(party?vec2(1224-96*(count-1-i),661):vec2(1208,656));
         int power=int(art[513]>>(8*i))&255;
-        result=ink;
+        result=reserveBox(d,i,party,power);
         if(power>0 && power<=5){
             const int tiles[5]=int[5](0,64,128,256,192);
             int size=power==4?32:64;
-            ivec2 q=ivec2(floor(d/1.125+float(size)*0.5));
+            ivec2 q=ivec2(floor(d/(party?1.125:1.5)+float(size)*0.5));
             if(min(q.x,q.y)>=0 && max(q.x,q.y)<size)
-                result=obj(65+tiles[power-1],q,size/8,10784+32*(power-1),ink);
+                result=obj(65+tiles[power-1],q,size/8,10784+32*(power-1),result);
         }
-        vec2 label=d+vec2(10,55);
-        if(glyph(10,label*1.6)||glyph(i+1,(label-vec2(12,0))*1.6))result=vec4(1);
-        else if(abs(d.x)<16.0 && d.y< -36.0)result=ink;
-        return;
-    }
-    vec2 delta=p-vec2(1208,656);
-    if(length(delta)<59.0){
-        result=length(delta)<54.0?readSub(ivec2(vec2(216,152)+delta*0.56)):ink;
         return;
     }
     if((info.z&1u)!=0u && p.y<68.0){

@@ -53,7 +53,7 @@ bool level_valid(const Level *l);
 const char *level_build(const Level *l,const uint8_t *rom,void *course,void *terrain);
 int level_read(int slot,Level *l);
 bool level_write(int slot,const Level *l);
-extern bool editor_title,editor_active,editor_playing;
+extern bool editor_active,editor_playing;
 void editor_draw(uint32_t *pixels);
 void editor_open(bool resume);
 int editor_step(unsigned down,unsigned held,int tx,int ty,bool tap,void *course,void *terrain);

@@ -136,6 +136,9 @@ static unsigned item_member(){
 '''
 
 def adventure(p,s):
+    if p.name in ('course_scene.cpp','slot_player.cpp','slot_player_state.cpp'):
+        header=Path(__file__).with_name('cheats.h').read_text()
+        s=header.replace('#include "cheats.def"',Path(__file__).with_name('cheats.def').read_text())+'\n'+s
     # Forward the actual player from each enemy callback. mContactSlot is
     # still the campaign slot, so a lookup there would bounce the leader.
     if 'ResolveStompContact(' in s:
@@ -342,6 +345,11 @@ static void nx_pole_contact(Collider *pole,Collider *actor){
         a='            gCourseEndFlags |= 1 << mGrabSlot;'
         return s.replace(a,a+'\n            if(nx_party)nx_party_finish(winner);')
     if p.name=='course_scene.cpp':
+        assert s.count('gTimeRemaining -= 0x5c;')==1
+        s=s.replace('gTimeRemaining -= 0x5c;', '''if(ACTIVE_CHEAT(HURRY) && gTimeRemaining>30*4096)gTimeRemaining=30*4096;
+                            if(ACTIVE_CHEAT(REFILL) && gTimeRemaining<50*4096)gTimeRemaining=300*4096;
+                            if(!ACTIVE_CHEAT(FREEZE))
+                                gTimeRemaining -= ACTIVE_CHEAT(SLOW)?46:ACTIVE_CHEAT(FAST)?184:92;''')
         a='        gCourseFrames += 1;'
         s='extern "C" void nx_entry_tick();\nextern "C" void nx_finish_tick();\n'+s.replace(a,a+'\n        nx_entry_tick();',1)
         a='    if (gCourseEndFlags & 0x10) {'
@@ -653,7 +661,15 @@ static unsigned nx_model_id(unsigned id){return nx_skin ? (id&65535)+0x7000 : id
         else SetSlotPower(mOwnerSlot,value);
     };''')+s[j:]
         a='void SlotPlayerState::RefreshInputBits() {'
+        s='extern "C" unsigned nx_cheat_input(unsigned,unsigned,unsigned);\n'+s
         s=s.replace(a,a+'''
+    if((nx_cheats[1]>>(C_RUN-32)) & ((1u<<(C_TURBO-C_RUN+1))-1)){
+        const auto &mask=gSlotActionMasks[mOwnerSlot];
+        unsigned keys=nx_cheat_input(gSlotDownBits[mOwnerSlot],mask.mJumpMask,mask.mRunMask);
+        mPressedBits=keys&~mDownBits;
+        mDownBits=keys;
+        return;
+    }
     unsigned guest=(mCreationParam>>8)&3;
     if(nx_party && guest){
         unsigned keys=nx_pads[guest]&0xff3;
@@ -809,6 +825,8 @@ void SlotPlayer::DrawModel(BOOL drawFlag) {
     if(passage.owner==this)passage={};
     if(nx_players[index]==this)nx_players[index]=NULL;''')
         a='BOOL SlotPlayer::AdvanceOnExecute() {'
+        assert s.count(a)==1
+        s=s.replace(a,a+'\n'+Path(__file__).with_name('cheats.inc').read_text())
         s=s.replace(a,a+'''
     PartyItemActor actor(this);
 #ifndef __aarch64__

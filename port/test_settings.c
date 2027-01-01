@@ -11,6 +11,75 @@ static void check_party_panel(uint32_t *panel){
 // Run in a private scratch directory so the test cannot overwrite real preferences.
 int main(void){
  static uint32_t panel[PANEL_W*PANEL_H];
+ hud_edit(0,0,-1,-1,4);
+ hud_edit(256,0,-1,-1,4);
+ hud_edit(256,0,-1,-1,4);
+ hud_edit(4096,0,-1,-1,4);
+ Screen item=hud_bounds(HUD_RESERVE,4);
+ assert(item.w==345);
+ hud_edit(0,0,item.x+10,item.y+10,4);
+ hud_edit(0,0,200,300,4);
+ hud_edit(0,0,-1,-1,4);
+ item=hud_bounds(HUD_RESERVE,4);
+ assert(item.x==190 && item.y==290);
+ for(int i=0;i<4;i++)assert(hud_touch(200+i*item.w/4,300,4)==1u<<i);
+ assert(!hud_touch(1200,650,4));
+ hud_edit(1024,0,-1,-1,4);
+ assert(!hud_touch(200,300,4));
+ assert(settings_save());
+ hud_edit(2048,0,-1,-1,4);
+ assert(hud_touch(1200,650,4)==8);
+ settings_load();
+ assert(!hud_bounds(HUD_RESERVE,4).w);
+ hud_edit(1024,0,-1,-1,4);
+ assert(hud_touch(200,300,4)==1);
+ for(int i=0;i<HUD_COUNT;i++){
+    for(int j=0;j<20;j++)hud_edit(8192,0,-1,-1,4);
+    for(int count=0;count<=4;count++){
+        Screen r=hud_bounds(i,count);
+        assert(r.x>=0 && r.y>=0 && r.x+r.w<=PANEL_W && r.y+r.h<=PANEL_H);
+    }
+    settings_draw(panel);
+    hud_edit(2048,0,-1,-1,4);
+    hud_edit(256,0,-1,-1,4);
+ }
+ hud_edit(2,0,-1,-1,4);
+ assert(!hud_editing && hud_touch(1200,650,0)==1);
+ option[HUD]=0;
+ assert(!hud_touch(1200,650,0));
+ option[HUD]=1;
+ ReserveArt art;
+ reserve_art(&art);
+ assert(art.item[0][0]==0xff000000 && art.item[1][1]==0xff888888);
+ for(int i=0;i<4;i++){
+    assert(!art.badge[i][0][0]);
+    assert(art.badge[i][9][2]>>24);
+    if(i)assert(art.badge[i][9][2]!=art.badge[i-1][9][2]);
+ }
+ home_update(1|(12<<16));
+ assert(home_menu.slide==12 && home_menu.row==-1);
+ home_update(2);
+ assert(home_menu.row==-1);
+ home_update(2|(1<<8));
+ assert(home_menu.row==1);
+ home_update(2);
+ assert(home_menu.row==0);
+ home_update(4|(3<<8)|(2<<24));
+ assert(home_menu.press==2 && home_menu.row==3);
+ home_update(0);
+ assert(!home_menu.step);
+ for(int i=0;i<5;i++){
+    home_menu=(HomeMenu){.step=2,.row=i};
+    for(int row=0;row<5;row++){
+        int y=110+77*row;
+        assert(home_hit(1120,y)==row && home_hit(500,y)==-1);
+        assert(home_hit(1120,y+42)==-1);
+    }
+    assert(home_hit(920,420)==-1);
+    home_menu.step=6;
+    assert(home_hit(1120,110)==-1);
+ }
+ home_menu=(HomeMenu){0};
  menu=true;
  for(int n=2;n<=4;n++){
     unsigned all=(1u<<n)-1;
@@ -34,9 +103,42 @@ int main(void){
     party_select=(PartySelect){.mode=PARTY_PAIRING,.count=n};
     check_party_panel(panel);
  }
+ party_open(PARTY_ADVENTURE,2,NULL);
+ unsigned taps[4]={0};
+ assert(!party_step(taps,3));
+ party_touch(606,330,taps);
+ assert(!party_step(taps,3) && party_select.who[0]==1);
+ memset(taps,0,sizeof taps);
+ party_touch(475,512,taps);
+ party_touch(810,512,taps);
+ assert(!party_step(taps,3) && party_select.ready==3);
+ memset(taps,0,sizeof taps);
+ party_touch(640,666,taps);
+ assert(party_step(taps,3)==1);
+ memset(taps,0,sizeof taps);
+ party_touch(810,512,taps);
+ assert(!party_step(taps,3) && party_select.ready==1);
+ memset(taps,0,sizeof taps);
+ party_touch(1090,666,taps);
+ assert(!party_step(taps,3) && !party_select.ready);
+ assert(party_step(taps,3)==-1);
+ memset(taps,0,sizeof taps);
+ party_touch(1070,33,taps);
+ assert(taps[0]==1024);
  party_select.mode=0;
- for(int i=0;i<5;i++){
+ for(int i=0;i<6;i++){
     int first=selection;
+    if(first==CHEAT_BASE){
+        for(int k=0;k<CHEAT_END-CHEAT_BASE-1;k++){
+            settings_move(1);settings_change(1);
+            assert(cheat_bits[k/32]&(1u<<(k%32)));
+            settings_draw(panel);
+        }
+        assert(!(cheat_bits[0]&1));
+        assert((cheat_bits[1]>>18)==((1u<<7)|(1u<<13)));
+        settings_move(1);settings_change(1);
+        assert(!cheat_bits[0] && !cheat_bits[1]);
+    }
     settings_move(1);settings_move(-1);
     assert(selection==first);
     settings_draw(panel);

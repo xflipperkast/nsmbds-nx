@@ -216,7 +216,8 @@ static void emit_polygon(const GxVertex *v, int count) {
         int outside = 0;
         for (int i = 0; i < count; i++) {
             int32_t c = plane < 2 ? v[i].x : plane < 4 ? v[i].y : v[i].z;
-            if (wide_course && plane<2) c=(int32_t)((int64_t)c*256/(split_course?SPLIT_WIDTH:342));
+            if (wide_title && plane<2) c=(int32_t)(((int64_t)c*256-(int64_t)v[i].w*86)/342);
+            else if (wide_course && plane<2) c=(int32_t)((int64_t)c*256/(split_course?SPLIT_WIDTH:342));
             if (plane & 1 ? c > v[i].w : c < -v[i].w) {
                 outside++;
             }

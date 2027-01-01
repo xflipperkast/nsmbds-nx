@@ -229,6 +229,13 @@ static void draw_scene(int slot,bool capture){
     dkCmdBufBarrier(cmd,DkBarrier_Full,DkInvalidateFlags_Image);
     dkCmdBufBindRenderTarget(cmd,&view[slot],NULL);
     viewport((DkImageRect){0,0,0,1280,720,1});
+    if(hud && !map){
+        const unsigned at=LAYER_BYTES;
+        u8 *data=(u8*)dkMemBlockGetCpuAddr(upload)+at;
+        memcpy(data,f->life_tiles,sizeof f->life_tiles);
+        memcpy(data+2048,&f->party_icons,4);
+        dkCmdBufBindStorageBuffer(cmd,DkStage_Fragment,1,dkMemBlockGetGpuAddr(upload)+at,sizeof f->life_tiles+sizeof(ReserveArt));
+    }
     if(!split)valid_views=0;
     if(split){
         // The game updates both players every tick and draws one camera.
@@ -277,29 +284,32 @@ static void draw_scene(int slot,bool capture){
     }else{
         dkCmdBufClearColorFloat(cmd,0,15,0.015f,0.020f,0.03f,1);
         dkCmdBufBarrier(cmd,DkBarrier_Full,DkInvalidateFlags_Image);
-        scale_screen(slot,batch.top?0:1,&target,main);
-        scale_screen(slot,batch.top?1:0,&target,sub);
+        if(home_menu.step && !menu && !editor_active){
+            DkImageRect live={0,0,0,1280,720,1};
+            dkCmdBufBlitImage(cmd,&target,batch.top?&main:&sub,&view[slot],&live,
+                option[FILTER]?DkBlitFlag_FilterLinear:0,0);
+        }else{
+            scale_screen(slot,batch.top?0:1,&target,main);
+            scale_screen(slot,batch.top?1:0,&target,sub);
+        }
     }
     if(hud && !split){
-        if(f->party_lives){
-            const unsigned at=LAYER_BYTES;
-            u8 *data=(u8*)dkMemBlockGetCpuAddr(upload)+at;
-            memcpy(data,f->life_tiles,sizeof f->life_tiles);
-            memcpy(data+2048,&f->party_icons,4);
-            dkCmdBufBindStorageBuffer(cmd,DkStage_Fragment,1,dkMemBlockGetGpuAddr(upload)+at,sizeof f->life_tiles);
-        }
         dkCmdBufBarrier(cmd,DkBarrier_Full,DkInvalidateFlags_Image);
         pipeline[1]=&hud_shader;
         dkCmdBufBindShaders(cmd,DkStageFlag_GraphicsMask,pipeline,2);
         viewport((DkImageRect){0,0,0,1280,720,1});
-        bool party=f->party_lives && option[LIVES];
+        int players=(f->party_lives>>24)&7;
         // The Mega Mushroom destruction meter occupies the same central area.
-        const DkScissor clips[]={{16,0,222,party?246:68},{1072,0,208,68},{f->party_lives?888:1144,592,f->party_lives?392:136,128},
-                                 {460,4,360,78}};
-        const DkScissor map_clips[]={{1016,0,264,84},{352,300,576,387}};
         int n=map?(f->map>=3?2:1):(f->giant?3:4);
         for(int i=0;i<n;i++){
-            dkCmdBufSetScissors(cmd,0,map?&map_clips[i]:&clips[i],1);
+            int id=map?HUD_MAP_LIFE+i:i;
+            Screen src=hud_source(id,players),dst=hud_bounds(id,players);
+            if(!dst.w)continue;
+            float sx=(float)dst.w/src.w,sy=(float)dst.h/src.h;
+            DkViewport vp={dst.x-src.x*sx,dst.y-src.y*sy,1280*sx,720*sy,0,1};
+            DkScissor clip={dst.x,dst.y,dst.w,dst.h};
+            dkCmdBufSetViewports(cmd,0,&vp,1);
+            dkCmdBufSetScissors(cmd,0,&clip,1);
             dkCmdBufDraw(cmd,DkPrimitive_Triangles,3,1,batch.count,0);
         }
         dkCmdBufBarrier(cmd,DkBarrier_Full,DkInvalidateFlags_Image);
@@ -322,7 +332,9 @@ void display_open(void){
         ring[i].geometry=block(sizeof batch.vertices,DkMemBlockFlags_CpuUncached);
         ring[i].texels=block(sizeof batch.pixels,DkMemBlockFlags_CpuUncached);
         ring[i].ui_upload=block(PANEL_W*PANEL_H*4,DkMemBlockFlags_CpuUncached);
-        ring[i].upload=block(LAYER_BYTES+sizeof(video_snapshot()->life_tiles),DkMemBlockFlags_CpuUncached);
+        size_t art=LAYER_BYTES+sizeof(video_snapshot()->life_tiles);
+        ring[i].upload=block(art+sizeof(ReserveArt),DkMemBlockFlags_CpuUncached);
+        reserve_art((ReserveArt*)((u8*)dkMemBlockGetCpuAddr(ring[i].upload)+art));
         ring[i].commands=block(65536,DkMemBlockFlags_CpuUncached);
         DkCmdBufMaker cm;
         dkCmdBufMakerDefaults(&cm,dev);
@@ -345,19 +357,23 @@ static void composite(int slot,uint32_t *pixels,int h,DkImageRect r,DkImageRect 
 static void overlay(int slot){
     static uint32_t bitmap[PANEL_W*PANEL_H];
     bool hud=fullscreen_course() && option[HUD];
-    if(menu || editor_title || editor_active){
-        if(editor_active || (!menu && editor_title))editor_draw(bitmap);
+    if(menu || home_menu.step || editor_active){
+        if(editor_active)editor_draw(bitmap);
+        else if(!menu)home_draw(bitmap);
         else settings_draw(bitmap);
         DkImageRect r={0,0,0,1280,720,1};
-        composite(slot,bitmap,720,r,r,!party_select.mode);
+        if(!menu && !editor_active)r=(DkImageRect){896,0,0,384,464,1};
+        composite(slot,bitmap,r.height,r,r,!editor_active && (!menu || !party_select.mode));
         return;
     }
     unsigned hint=fullscreen_map() && map_active>=2?(map_active==2?1:2):0;
+    Screen help=hud_bounds(HUD_HINT,0);
+    if(!help.w)hint=0;
     if(option[FPS] || hint){
         int x=option[CORNER]&1?1172:12;
         int y=option[CORNER]&2?676:12;
         if(fullscreen_course()){
-            if(option[CORNER]&1)x-=hud&&y>500?130:0;
+            if(hud && (option[CORNER]&1) && y>500)y=550;
             if(hud && y<100)y=video_snapshot()->party_lives && x<256?252:72;
         }else if(fullscreen_map()){
             y=y<100?122:510;
@@ -369,7 +385,7 @@ static void overlay(int slot){
         if(fps!=previous || last_hint!=hint){settings_draw(counter);previous=fps;last_hint=hint;}
         DkImageRect r={0,0,0,96,32,1},d={x,y,0,96,32,1};
         if(hint){
-            DkImageRect src={100,0,0,320,32,1},dst={480,hint==1?668:254,0,320,32,1};
+            DkImageRect src={100,0,0,320,32,1},dst={help.x,help.y,0,help.w,help.h,1};
             composite(slot,counter,32,src,dst,true);
             if(option[FPS])dkCmdBufBlitImage(cmd,&panel,&r,&view[slot],&d,0,255);
         }else composite(slot,counter,32,r,d,false);
@@ -390,21 +406,25 @@ void display_frame(const void*pixels){
     dkCmdBufClear(cmd);
     (void)pixels;
     bool capture=!menu && (video_snapshot()->io[0x67]&128);
-    // Both multiplayer menus cover the entire screen. The panel image stays
-    // resident between frames, even as the swapchain rotates.
+    // Cache the pipe overlay, never the animated scene beneath it.
     static PartySelect drawn;
-    if(menu && party_select.mode){
-        if(memcmp(&drawn,&party_select,sizeof drawn)){
+    static HomeMenu title;
+    bool home=!menu && home_menu.step && !editor_active;
+    bool opaque=!capture && menu && party_select.mode;
+    if(!opaque)draw_scene(slot,capture);
+    if(home || opaque){
+        if(home?memcmp(&title,&home_menu,sizeof title):memcmp(&drawn,&party_select,sizeof drawn)){
             overlay(slot);
-            drawn=party_select;
+            title=home?home_menu:(HomeMenu){0};
+            drawn=home?(PartySelect){0}:party_select;
         }else{
-            DkImageRect r={0,0,0,PANEL_W,PANEL_H,1};
-            dkCmdBufBlitImage(cmd,&panel,&r,&view[slot],&r,0,255);
+            DkImageRect r=home?(DkImageRect){896,0,0,384,464,1}:(DkImageRect){0,0,0,PANEL_W,PANEL_H,1};
+            dkCmdBufBlitImage(cmd,&panel,&r,&view[slot],&r,home?DkBlitFlag_ModeAlphaBlend:0,255);
         }
     }else{
         drawn.mode=0;
-        draw_scene(slot,capture);
-        if(menu||editor_title||editor_active||option[FPS]||fullscreen_map())overlay(slot);
+        title.step=0;
+        if(menu||editor_active||option[FPS]||fullscreen_map())overlay(slot);
     }
     dkQueueSubmitCommands(queue,dkCmdBufFinishList(cmd));
     dkQueueSignalFence(queue,&entry->fence,true);

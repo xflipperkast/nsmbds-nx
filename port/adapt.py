@@ -683,26 +683,41 @@ Process *nx_create_triple();
 extern "C" unsigned nx_opening,nx_file_music,nx_keys;
 extern "C" void nx_title_frame(unsigned),nx_file_frame(unsigned),nx_story_frame(unsigned);
 extern "C" int nx_title_can_enter();
+extern "C" unsigned nx_home(unsigned,unsigned,unsigned,unsigned);
 '''+s
         # The title level owns its music. Do not start it during the credit
         # screen or just before the file menu takes over.
         s=s.replace('        StartSeqUnlessCurrent(BGM_SELECT, 0);','        if(!nx_newer)StartSeqUnlessCurrent(BGM_SELECT, 0);',1)
         s=s.replace('void TitleSequence::AdvanceNoInputFrames() {','void TitleSequence::AdvanceNoInputFrames() {\n    if(nx_newer)return;')
+        # Show the logo briefly before the first native movie. Leave the
+        # normal ten-second delay between later attract sequences intact.
+        delay='gIsShortNoInputLimit == 0 ? 600 : 300'
+        assert delay in s
+        s=s.replace(delay,'gIsShortNoInputLimit == 0 ? 600 : 90',1)
         s=s.replace('    mLogo.Draw();','    if(!nx_newer)mLogo.Draw();')
         a='s32 TitleMenu::Release() {'
-        s=s.replace(a,a+'\n    nx_opening=nx_file_music=0; if(!nx_demo)nx_ui(0,0);')
+        s=s.replace(a,a+'\n    nx_home(0,0,0,0); nx_opening=nx_file_music=0; if(!nx_demo)nx_ui(0,0);')
+        # Keep the game's selection sounds, slide counters and four native
+        # destinations. A on row five is consumed by the Switch editor.
+        s=s.replace('if (selectedBefore != 3) {','if (selectedBefore < 4) {',1)
+        a='    u8 selectedBefore = gMenuSelected;'
+        s=s.replace(a,a+'\n    if(selectedBefore==4 && (gParticipantInputBits[0].mPressedBits&1))return;',1)
         a='s32 TitleMenu::AdvanceOnExecute() {'
         assert a in s
-        s='extern "C" unsigned nx_edit(unsigned);\n'+s.replace(a,a+'''
-    if(!nx_newer && !mCreationParam){
-        unsigned choice=nx_edit(!mStateUpdateStopped && !mState && mStep==2);
+        b='    mTitleSequence.Update();'
+        assert b in s
+        s=s.replace(b,b+'''
+    if(!mCreationParam){
+        bool home=!mStateUpdateStopped && !mState;
+        unsigned choice=nx_home(home?mStep:0,gMenuSelected,mSlideCounter,mMenuEntryOffset);
         if(choice){
             mStateUpdateStopped=1;
             SetupCourseAndRequestObject(13,0,0,0,0,0,1,0,1,choice-1,0,1,1,255,1,0,-1);
             return 1;
         }
     }
-'''+Path(__file__).with_name('newer_menu.inc').read_text())
+''',1)
+        s=s.replace(a,a+'\n'+Path(__file__).with_name('newer_menu.inc').read_text())
         s=s.replace('s32 TitleMenu::DrawObject() {','s32 TitleMenu::DrawObject() {\n    if(nx_newer && (mCreationParam || mState<2 || !mStep))return 1;')
         s=s.replace('mFirstCharacterIndex = gCharacterIndex;', 'mFirstCharacterIndex = nx_newer?0:gCharacterIndex;')
     if p.name=='sound_requests.cpp':

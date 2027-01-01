@@ -26,7 +26,7 @@ static unsigned texel_cursor;
 static bool texture_overflow;
 GpuBatch batch;
 bool gpu_enabled, gpu_frame;
-bool wide_course,split_course;
+bool wide_course,split_course,wide_title;
 
 static uint32_t toon_rgb(uint16_t c) {
     return (c&31)*255/31 | (((c>>5)&31)*255/31)<<8 | (((c>>10)&31)*255/31)<<16;
@@ -193,6 +193,7 @@ static int clip_near(const V *in, int n, V *out) {
 // Decode each visible texture once before sharing read-only data across rows.
 #endif
 static unsigned render_width(bool top){
+    if(wide_title && top)return 342;
     return wide_course && top ? (split_course?SPLIT_WIDTH:342) : 256;
 }
 void prepare_textures(const Gx3dFrame *frame, const FrameSnapshot *f) {
@@ -352,6 +353,8 @@ bool batch_prepare(const Gx3dFrame *g, bool top, uint16_t brightness) {
                     (src->r*255u/31) | (src->g*255u/31)<<8 | (src->b*255u/31)<<16 | (a*255u/31)<<24,
                     p->attr,s_textures[i]?p->teximage:0,offsets[i],light,0};
                 v[k].x*=256.f/batch.width;
+                // Keep the title actors aligned with the left-anchored logo.
+                if(wide_title && top)v[k].x-=w*(86.f/342.f);
             }
             if(pass && p->count==4 && particle_grid(v,g->polygon_count-i-1))continue;
             static const unsigned index[]={0,1,2,0,2,3};

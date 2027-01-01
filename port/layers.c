@@ -13,7 +13,8 @@ typedef struct {
     uint32_t panels;
     uint32_t title_alpha;
     uint32_t border;
-    uint8_t pad[220];
+    uint32_t origin;
+    uint8_t pad[216];
     VramMap pages;
     uint8_t reserved[0x900-sizeof(VramMap)];
     uint32_t sprites[2][12][(SPLIT_WIDTH+15)/16][4];
@@ -23,11 +24,12 @@ _Static_assert(__builtin_offsetof(LayerInput,info)==0x6600,"sprite offset");
 _Static_assert(__builtin_offsetof(LayerInput,terrain)==0x2610,"terrain offset");
 _Static_assert(__builtin_offsetof(LayerInput,castle_bg)==0x2614,"castle background offset");
 _Static_assert(__builtin_offsetof(LayerInput,border)==0x2620,"room border offset");
+_Static_assert(__builtin_offsetof(LayerInput,origin)==0x2624,"scene origin offset");
 _Static_assert(__builtin_offsetof(LayerInput,pages)==0x2700,"page offset");
 static void bins(LayerInput *in,int e,LayerBounds *b,const int16_t *sprite_x,bool map){
     static const int w[12]={8,16,32,64,16,32,32,64,8,8,16,32};
     static const int h[12]={8,16,32,64,8,8,16,32,16,32,32,64};
-    int width=e?256:in->width,margin=(width-256)/2;
+    int width=e?256:in->width,margin=e?0:in->origin;
     const uint16_t *oam=(const uint16_t*)(in->oam+e*1024);
     for(int i=0;i<128;i++){
         unsigned a=oam[4*i],c=oam[4*i+1];
@@ -43,7 +45,7 @@ static void bins(LayerInput *in,int e,LayerBounds *b,const int16_t *sprite_x,boo
             if(x>=208 && y>=144 && y<192)x+=margin;
         }
         int bw=w[shape]*scale,bh=h[shape]*scale;
-        if(x>=256+margin || x+bw<=-margin)continue;
+        if(x>=width-margin || x+bw<=-margin)continue;
         in->info[e][i]=w[shape]|(h[shape]<<8)|((unsigned)x<<16);
         int l=x+margin,r=l+bw;
         if(l<0)l=0;
@@ -74,6 +76,7 @@ void upload_layers(const FrameSnapshot *f,void *dst,LayerBounds *b,bool room_edg
     in.scroll3=f->scroll3;
     in.castle_bg=f->castle_bg;
     in.width=batch.width;
+    in.origin=wide_title?0:(in.width-256)/2;
     in.border=room_edges && in.width==342?f->border:0;
     in.poly=gpu_frame;
     bool full=in.border || (in.io[1]&224) || ((in.io[80]&129)==129);

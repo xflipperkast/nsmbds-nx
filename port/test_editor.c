@@ -14,6 +14,28 @@ int main(int argc,char **argv){
     FILE *f=fopen(argv[1],"rb");
     assert(f && fread(rom,1,0x2000000,f)==0x2000000);
     fclose(f);
+    // Render the actual title layers, including partially clipped slides.
+    menu_load(rom);
+    for(int i=0;i<=12;i++){
+        home_menu=(HomeMenu){.step=i?1:2,.row=i%5,.slide=i};
+        home_draw(pixels);
+        for(int y=0;y<PANEL_H;y++){
+            assert(!pixels[y*PANEL_W+890]);
+            // The moving scene must reach the right edge under the pipes.
+            if(y>=470)for(int x=0;x<PANEL_W;x++)assert(!pixels[y*PANEL_W+x]);
+        }
+        if(!i)assert(pixels[110*PANEL_W+1120]>>24==255);
+    }
+    home_menu=(HomeMenu){0};
+    menu=true;
+    party_open(PARTY_ADVENTURE,4,NULL);
+    party_select.connected=15;
+    party_select.ready=2;
+    settings_draw(pixels);
+    assert(pixels[0]!=pixels[31*1280+72]); // sky and cloud
+    for(int p=0;p<PANEL_W*PANEL_H;p++)assert(pixels[p]>>24==255);
+    party_select=(PartySelect){0};
+    menu=false;
     editor_draw(pixels);editor_open(false);
     assert(mode==LIBRARY && !status[0]);
     key(1);key(1);

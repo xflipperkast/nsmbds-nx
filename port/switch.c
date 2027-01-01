@@ -157,6 +157,7 @@ static bool load(void){
     if(ok)sha1CalculateHash(hash,rom,0x2000000);
     if(!ok||memcmp(hash,expected,20)){strcpy(error,"Expected the unmodified USA A2DE ROM (32 MiB).");return false;}
     trace("ROM verified",0);
+    menu_load(rom);
     size_t size=(uintptr_t)game_end-(uintptr_t)game_image;
     size_t text=game_image[1]-0x90000000;
     if(game_image[3]!=0x4e534d42||text>=size||game_image[2]<0x90000000+size)return false;
@@ -291,7 +292,7 @@ static u32 multiplayer(int mode,u32 *order,const uint16_t *faces){
     int count=pair_local(mode);
     if(count)party_open(mode,count,faces);
     unsigned prev[4]={0};
-    bool sync=true;
+    bool sync=true,touched=true;
     while(count && last_pixels){
         if(!appletMainLoop())longjmp(quit,1);
         unsigned connected=0,down[4]={0};
@@ -303,6 +304,10 @@ static u32 multiplayer(int mode,u32 *order,const uint16_t *faces){
             if(!sync && (party_select.connected&(1u<<i)))down[i]=now&~prev[i];
             prev[i]=now;
         }
+        HidTouchScreenState state;
+        bool tap=hidGetTouchScreenStates(&state,1) && state.count;
+        if(tap && !touched && !sync)party_touch(state.touches[0].x,state.touches[0].y,down);
+        touched=tap;
         sync=false;
         // A remaining controller can recover pairing if P1 disconnects.
         if(!(connected&1))for(int i=1;i<count;i++)down[0]|=down[i]&1024;
@@ -344,8 +349,10 @@ static void leave_editor_play(void){
 }
 static u32 editor_run(void *data,void *terrain){
     editor_skip=0;
+    HomeMenu title=home_menu;
+    home_menu=(HomeMenu){0};
     if(editor_retry){
-        editor_resume=false;editor_title=false;editor_playing=true;editor_skip=180;
+        editor_resume=false;editor_playing=true;editor_skip=180;
         return 1;
     }
     checkpoint_x=checkpoint_y=0;
@@ -381,6 +388,7 @@ static u32 editor_run(void *data,void *terrain){
     editor_active=menu=false;
     blocked=held_buttons(&pad);timing.last=0;
     if(action>0)editor_skip=180;
+    else home_menu=title;
     return action>0?action:0;
 }
 static unsigned reserve_touch;
@@ -395,14 +403,6 @@ static u32 input(u32 *touch){
     if((b&HidNpadButton_Plus)&&(b&HidNpadButton_Minus))longjmp(quit,1);
     if(editor_playing && course_active)editor_retry=false;
     if(editor_playing && (padGetButtonsDown(&pad)&HidNpadButton_Minus))leave_editor_play();
-    if(editor_title && !menu){
-        HidTouchScreenState state;
-        if((padGetButtonsDown(&pad)&HidNpadButton_X) ||
-           (hidGetTouchScreenStates(&state,1) && state.count && state.touches[0].x>=982 &&
-            state.touches[0].x<1256 && state.touches[0].y>=628 && state.touches[0].y<696)){
-            editor_request=true;*touch=0;return 0;
-        }
-    }
     blocked&=b;
     b&=~blocked;
     if(versus_mode<2 && last_pixels && (padGetButtonsDown(&pad)&HidNpadButton_ZL)){
@@ -414,6 +414,17 @@ static u32 input(u32 *touch){
             if(!appletMainLoop())longjmp(quit,1);
             padUpdate(&pad);
             u64 down=padGetButtonsDown(&pad);
+            if(hud_editing || (selection==EDIT_HUD && (down&HidNpadButton_A))){
+                HidTouchScreenState state;
+                bool tap=hidGetTouchScreenStates(&state,1) && state.count;
+                u32 pressed=ds_buttons(down);
+                if(down&HidNpadButton_ZL)pressed|=4096;
+                if(down&HidNpadButton_ZR)pressed|=8192;
+                hud_edit(pressed,ds_buttons(held_buttons(&pad)),
+                    tap?(int)state.touches[0].x:-1,tap?(int)state.touches[0].y:-1,
+                    (video_snapshot()->party_lives>>24)&7);
+                continue;
+            }
             if(down&(HidNpadButton_B|HidNpadButton_ZL)){
                 menu=false;
                 blocked=padGetButtons(&pad);
@@ -430,7 +441,8 @@ static u32 input(u32 *touch){
                 display_frame(last_pixels);
                 mod_status=switch_mod();
                 if(mod_status)continue;
-                editor_title=editor_request=editor_resume=false;
+                home_menu=(HomeMenu){0};
+                editor_request=editor_resume=false;
                 end_match();
                 map_active=0;
                 menu=course_active=wide_course=split_course=false;
@@ -457,7 +469,25 @@ static u32 input(u32 *touch){
     }
     *touch=0;
     HidTouchScreenState state;
-    if(hidGetTouchScreenStates(&state,1)&&state.count){
+    bool touched=hidGetTouchScreenStates(&state,1) && state.count;
+    static bool home_touch;
+    if(!touched)home_touch=false;
+    if(home_menu.step){
+        int row=touched && !home_touch?home_hit(state.touches[0].x,state.touches[0].y):-1;
+        home_touch=touched;
+        if(home_menu.step==2){
+            if(home_menu.row<0 && (keys&0xf0))home_menu.row=0;
+            if(row==4 || (keys&1024) || (home_menu.row==4 && (keys&1))){
+                editor_request=true;
+                return 0;
+            }
+            // Centers from UI_O_menu_title_d.bnbl. Let TitleMenu process
+            // the tap with the same sound and transition as a pad press.
+            if(row>=0)*touch=65536|(144<<8)|(56+38*row);
+        }
+        return keys;
+    }
+    if(touched && !home_touch){
         int x=state.touches[0].x,y=state.touches[0].y;
         Screen r=screen_bounds(1);
         x-=r.x;
@@ -469,10 +499,7 @@ static u32 input(u32 *touch){
         if(reserve_button(b))reserve_touch=1;
         if(fullscreen_course() && hidGetTouchScreenStates(&state,1)&&state.count){
             int x=state.touches[0].x,y=state.touches[0].y;
-            if(count){
-                int first=1272-96*count;
-                if(x>=first && x<1272 && y>=604)reserve_touch|=1u<<((x-first)/96);
-            }else if(x>=1150 && y>=590)reserve_touch=1;
+            reserve_touch|=hud_touch(x,y,count);
         }else if((*touch&65536) && ((*touch>>8)&255)>=184 && (*touch&255)>=120)reserve_touch|=1;
         if(!count && reserve_button(b)) *touch=65536|(216<<8)|152;
         if(!count && fullscreen_course() && reserve_touch)*touch=65536|(216<<8)|152;
@@ -540,10 +567,11 @@ static u32 service(u32 event,u32 a,u32 b,u32 c){
     void *p=(void*)(uintptr_t)a;
     switch(event){
     case 16:
-        editor_title=a && !newer_active && !versus_mode;
-        if(editor_title && (editor_request || editor_resume) && last_pixels)
+        if(newer_active || versus_mode)a=0;
+        home_update(a);
+        if(home_menu.step==2 && (editor_request || editor_resume) && last_pixels)
             return editor_run((void*)(uintptr_t)b,(void*)(uintptr_t)c);
-        if(!editor_title)editor_request=false;
+        if(home_menu.step!=2)editor_request=false;
         return 0;
     case 17:editor_retry=a && checkpoint_y;leave_editor_play();return 0;
     case 18:{
@@ -569,6 +597,7 @@ static u32 service(u32 event,u32 a,u32 b,u32 c){
     case 1:
         if(!appletMainLoop())longjmp(quit,1);
         course_active=b!=0;
+        memcpy((uint32_t*)(uintptr_t)c+13,cheat_bits,sizeof cheat_bits);
         video_lines(b,(const uint32_t*)(uintptr_t)c);
         map_active=video_snapshot()->map;
         frames++;
@@ -597,6 +626,7 @@ static u32 service(u32 event,u32 a,u32 b,u32 c){
         }
         audio_frame();
         split_course=versus_mode==1 && course_active && !(IO32(0x64)>>31);
+        wide_title=home_menu.step && !course_active && !(IO32(0x64)>>31);
         wide_course=(fullscreen_course() || fullscreen_map() || split_course) && !(IO32(0x64)>>31);
         present_game();
         if(frames==1)trace("presented first frame",gpu_frame);
@@ -709,7 +739,7 @@ int main(int argc,char **argv){
     if(error[0]){
         trace(error,0);
         consoleInit(NULL);
-        printf("\n  NSMBDS_NX   /   0.6.0\n\n  %s\n\n  Press + to exit.\n",error);
+        printf("\n  NSMBDS_NX   /   0.9.0\n\n  %s\n\n  Press + to exit.\n",error);
         while(appletMainLoop()){padUpdate(&pad);if(padGetButtonsDown(&pad)&HidNpadButton_Plus)break;consoleUpdate(NULL);}
         consoleExit(NULL);
     }

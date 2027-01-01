@@ -139,10 +139,8 @@ typedef struct Engine {
     bool is_a;
     int bg_region, obj_region, bgext_region, objext_region;
     uint32_t dispcnt;
-    // Widescreen: DS columns drawn beyond each side (the line is 256 + 2 * margin wide, DS x = index - margin).
-    // Only the bottom background layer and the backdrop continue there; sprites near the side edges move out with
-    // the screen edges in races (hud_shift).
-    int margin;
+    // DS x = index - margin. The title extends only on the right.
+    int margin,width;
     bool hud_shift;
     int8_t obj_shift[128]; // hud_shift: -1 / 0 / 1 margin for each sprite
     uint8_t visible_objs[128];
@@ -179,9 +177,9 @@ typedef struct Line { // indexed by DS x + margin
 
 // Columns a background layer covers: the whole width for the extended layer, the DS screen otherwise.
 static inline void bg_span(const Engine *e, int bg, int *x0, int *x1) {
-    bool ext = bg == e->ext_bg || (e->is_a && wide_course && e->margin);
+    bool ext = bg == e->ext_bg || (e->is_a && (wide_course || wide_title) && e->width>256);
     *x0 = ext ? -e->margin : 0;
-    *x1 = ext ? 256 + e->margin : 256;
+    *x1 = ext ? e->width-e->margin : 256;
 }
 
 static uint16_t ext_palette_color(const Engine *e, int region, uint32_t slot_offset, uint32_t index) {
@@ -584,7 +582,7 @@ static uint32_t darken(uint32_t c, uint32_t ey) {
 // Window mask of each pixel: bits 0..5 = layers and effects enabled there.
 static void windows(const Engine *e, int y, const Line *line, uint8_t *mask) {
     uint32_t wins = (e->dispcnt >> 13) & 7;
-    int width = 256 + 2 * e->margin;
+    int width = e->width;
     if (!wins) {
         memset(mask, 0x3f, (size_t) width);
         return;
@@ -630,8 +628,8 @@ static inline double prof_ms(void) {
 static void render_engine_line(const Engine *e, int y, const uint32_t *layer3d, uint32_t *out, uint32_t *below) {
     double pt0 = g_present_prof ? prof_ms() : 0, pt1 = 0, pt2 = 0;
     Line line;
-    // Only the columns of this line (256 + 2 * margin), not the whole buffers.
-    size_t cols = (size_t) (256 + 2 * e->margin);
+    // Only the columns of this line, not the whole buffers.
+    size_t cols = e->width;
     for (int bg = 0; bg < 4; bg++) memset(line.bg[bg], 0, cols * sizeof(uint16_t));
     memset(line.obj, 0, cols * sizeof(uint16_t));
     memset(line.obj_prio, 4, cols);
@@ -657,7 +655,7 @@ static void render_engine_line(const Engine *e, int y, const uint32_t *layer3d, 
     }
     uint8_t mask[GPU2D_MAX_W];
     windows(e, y, &line, mask);
-    int width = 256 + 2 * e->margin;
+    int width = e->width;
 
     uint16_t bldcnt = io16(e, 0x50), bldalpha = io16(e, 0x52);
     uint32_t effect = (bldcnt >> 6) & 3;
@@ -905,6 +903,8 @@ static void render_engine(const FrameSnapshot *f, const VramMap *map, bool is_a,
     e.objext_region = is_a ? VR_OBJEXT_A : VR_OBJEXT_B;
     e.dispcnt = io32(&e, 0);
     if ((e.dispcnt & 0x1000) && (keep & GPU2D_KEEP_OBJ)) find_visible_objs(&e);
+    e.width = 256 + 2 * margin;
+    if(wide_title && is_a && margin==43)margin=0;
     e.margin = margin;
     e.hud_shift = margin > 0 && is_a && f->scene == 2 && (e.dispcnt & 8);
     if (e.hud_shift) plan_hud_shift(&e);
@@ -971,7 +971,7 @@ static void render_engine(const FrameSnapshot *f, const VramMap *map, bool is_a,
         no_side:;
         }
     }
-    int width = 256 + 2 * margin;
+    int width = e.width;
     uint32_t display = (e.dispcnt >> 16) & 3;
     if (!is_a && display > 1) display = 1;
     bool forced_blank = e.dispcnt & 0x80;

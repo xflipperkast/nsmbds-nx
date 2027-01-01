@@ -32,7 +32,7 @@ void video_lines(unsigned course,const uint32_t *scroll){
     frame.castle_bg=level && scroll[4];
     frame.giant=course && scroll[10];
     frame.party_lives=course?scroll[5]:0;
-    if(frame.party_lives){
+    if(course && scroll[6]){
         memcpy(frame.life_tiles,(void*)(uintptr_t)scroll[6],sizeof frame.life_tiles);
         frame.party_icons=scroll[7];
     }

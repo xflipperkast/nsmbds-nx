@@ -1,16 +1,6 @@
 // Character choices are a permutation. Only swap unconfirmed seats.
 PartySelect party_select;
-// Rendered by the native host from the local game and model patch.
-static uint32_t portraits[4][192][256];
-static bool portraits_loaded;
 void party_open(int mode,int count,const uint16_t *faces){
-    if(!portraits_loaded){
-        FILE *f=fopen("Party.nxa","rb");
-        if(f){
-            portraits_loaded=fread(portraits,sizeof portraits,1,f)==1 && fgetc(f)==EOF && !ferror(f);
-            fclose(f);
-        }
-    }
     party_select=(PartySelect){.mode=mode,.count=count,.who={0,1,2,3},.faces=faces};
 }
 int party_step(const unsigned down[4],unsigned connected){
@@ -45,119 +35,171 @@ int party_step(const unsigned down[4],unsigned connected){
     return 0;
 }
 
-static const uint32_t outline=0x172343ff,cream=0xfffff1ff;
-static void party_text(int x,int y,int size,uint32_t fill,const char *s){
-    label(x+2,y+4,size,outline,s,true);
-    label(x-2,y,size,outline,s,true);label(x+2,y,size,outline,s,true);
-    label(x,y-2,size,outline,s,true);label(x,y+2,size,outline,s,true);
-    label(x,y,size,fill,s,true);
+#include "menu_type.inc"
+
+static int party_center(int i){
+    int step=party_select.count==4?312:332;
+    return 640+step*(2*i-party_select.count+1)/2;
 }
-static void party_cloud(int x,int y){
-    box(x,y,156,22,10,0x88cffaff);
-    box(x+10,y-12,132,27,13,cream);
-    box(x+39,y-32,68,46,22,cream);
-    box(x,y,156,13,6,cream);
-}
-static void party_arrow(int x,int y,int dir){
-    for(int i=0;i<20;i++){
-        box(x+dir*i,y-i,1,2*i+1,0,outline);
-        if(i>=6 && i<16)box(x+dir*i,y-i+6,1,2*i-11,0,0xffdb26ff);
-    }
-}
-static void draw_multiplayer(void){
-    static const char *names[]={"Mario","Luigi","Waluigi","Wario"};
-    static const uint32_t colors[]={0xe83429ff,0x12a759ff,0x8142caff,0xffb615ff};
+static bool can_change(int seat){
     PartySelect *s=&party_select;
-    bool versus=s->mode==PARTY_VERSUS;
-    unsigned all=(1u<<s->count)-1;
-    char line[48];
-    // Sky, clouds and a two-tone checkerboard behind the player cards.
-    for(int y=0;y<590;y+=10){
-        int t=y/10;
-        box(0,y,1280,10,0,((31u+t*2)<<24)|((143+t)<<16)|0xfaff);
-    }
-    party_cloud(20,178);party_cloud(226,144);party_cloud(884,165);party_cloud(1090,188);
-    for(int i=0;i<9;i++){
-        int x=i*144,y=430+(i%3)*36;
-        box(x,y,126,170,62,0x35b9aeff);box(x+12,y+10,64,100,32,0x69d7beff);
-    }
-    box(0,193,1280,366,0,0x223763ff);
-    for(int y=0;y<11;y++)for(int x=0;x<40;x++)
-        if((x+y)&1)box(x*32,193+y*32,32,32,0,0x283f70ff);
-    box(0,189,1280,5,0,outline);box(0,555,1280,5,0,outline);
-    box(0,0,1280,92,0,0x92eaffff);
-    box(0,86,1280,7,0,outline);box(0,82,1280,5,0,0xffde33ff);
-    if(s->mode==PARTY_PAIRING){
-        party_text(640,59,40,cream,"Controller setup");
-        party_text(640,156,30,cream,s->count==2?"Mario vs. Luigi":"Adventure");
-        label(640,253,29,cream,"HOME   /   Controllers   /   Change Grip/Order",true);
-        label(640,308,22,cream,"Pair with L + R or use SL + SR on a sideways Joy-Con.",true);
-        for(int i=0;i<s->count;i++){
-            int x=640+94*(2*i-s->count+1);
-            box(x-76,354,152,95,16,outline);
-            box(x-70,360,140,83,12,(unsigned)i<s->connected?0x159759ff:0x445682ff);
-            snprintf(line,sizeof line,"P%d",i+1);
-            party_text(x,413,37,cream,line);
-        }
-        snprintf(line,sizeof line,"%u connected     /     %s",s->connected,s->count==2?"2 players":"2 to 4 players");
-        label(640,515,26,cream,line,true);
-        box(0,582,1280,138,0,outline);
-        label(640,655,27,cream,s->connected>=2?"A   Continue          B   Back":"Connect at least two controllers          B   Back",true);
+    return ((s->connected&~s->ready)&(1u<<seat)) &&
+        (s->mode==PARTY_ADVENTURE?4:2)-__builtin_popcount(s->ready)>1;
+}
+void party_touch(int x,int y,unsigned down[4]){
+    PartySelect *s=&party_select;
+    if(x>=925 && y<64){down[0]|=1024;return;}
+    if(y>=634 && y<699){
+        if(x>=990 && x<1160)down[0]|=2;
+        if(x>=450 && x<830 && s->ready==(1u<<s->count)-1)down[0]|=1;
         return;
     }
-    snprintf(line,sizeof line,"%d Players",s->count);
-    party_text(150,59,46,0xffdb21ff,line);
-    party_text(640,57,38,cream,versus?"Mario vs. Luigi":"Adventure");
-    box(983,15,270,53,18,outline);
-    label(1118,51,23,cream,"X   Controllers",true);
-    party_text(640,158,33,cream,"Choose your character");
-    int step=s->count==4?302:330;
     for(int i=0;i<s->count;i++){
-        int x=640+step*(2*i-s->count+1)/2;
-        int who=s->who[i];
-        bool ready=s->ready&(1u<<i),online=s->connected&(1u<<i);
-        uint32_t tint=online?colors[who]:0x6a7992ff;
-        box(x-126,221,252,259,21,outline);
-        box(x-121,226,242,244,17,ready?0xffdc27ff:0x88b4ffff);
-        box(x-114,233,228,230,12,cream);
-        for(int k=0;k<19;k++)box(x-110,241+k*9,220,9,0,
-            ((106u+7*k)<<24)|((216+k*2)<<16)|0xffff);
-        box(x-53,205,106,43,13,outline);
-        box(x-49,209,98,35,10,tint);
-        snprintf(line,sizeof line,"P%d",i+1);
-        party_text(x,236,25,cream,line);
-        if(portraits_loaded){
-            for(int v=0;v<156;v++)for(int u=0;u<208;u++){
-                uint32_t pixel=portraits[who][v*192/156][u*256/208];
-                if(pixel>>24)surface[(248+v)*1280+x-104+u]=pixel|0xff000000;
-            }
-        }else if(s->faces){
-            const uint16_t *face_data=s->faces+who*576;
-            for(int v=0;v<24;v++)for(int u=0;u<24;u++){
-                unsigned c=face_data[v*24+u];
-                if(c&32768)box(x-72+6*u,252+6*v,6,6,0,
-                    ((c&31)*255u/31<<24)|(((c>>5)&31)*255u/31<<16)|(((c>>10)&31)*255u/31<<8)|255);
-            }
+        int dx=x-party_center(i);
+        bool ready=s->ready&(1u<<i);
+        if(dx>=-84 && dx<80 && y>=(ready?485:488) && y<=(ready?546:549)){
+            if(!(s->connected&(1u<<i)))down[0]|=1024;
+            else down[i]|=ready?2:1;
+        }else if(can_change(i) && y>=296 && y<=360){
+            if(dx>=-152 && dx<-104)down[i]|=32;
+            if(dx>=104 && dx<152)down[i]|=16;
         }
-        if(online && !ready && ((versus?2:4)-__builtin_popcount(s->ready)>1)){
-            party_arrow(x-136,329,1);party_arrow(x+136,329,-1);
-        }
-        box(x-110,406,220,51,8,tint);
-        party_text(x,442,30,cream,names[who]);
-        box(x-50,462,100,24,7,outline);
-        for(int j=0;j<4;j++)box(x-44+23*j,467,19,14,2,
-            online && j==i?0x37efffff:0x415072ff);
-        box(x-110,495,220,49,12,outline);
-        box(x-106,499,212,39,9,!online?0x545e77ff:ready?0x159759ff:0x4768d8ff);
-        label(x,527,22,cream,!online?"Reconnect":ready?"Ready!":"A    OK",true);
     }
-    box(0,582,1280,138,0,0x101e3aff);
-    box(0,582,1280,8,0,0xc0fb52ff);
-    box(0,590,1280,9,0,0x5dc338ff);
-    for(int i=0;i<40;i++)box(32*i+4,594,24,13,6,0x5dc338ff);
-    const char *hint=s->connected!=all?"Reconnect missing controllers with X":
-        s->ready==all?(versus?"P1   A   Choose rules":"P1   A   Choose file"):
-        "Left / Right   Change     A   Confirm";
-    party_text(640,653,30,s->ready==all?0xffdb21ff:cream,hint);
-    label(640,696,21,0xcbe7ffff,"B   Undo ready     /     P1   B   Back",true);
+}
+static void party_panel(int x,int y,int w,int h,int edge){
+    uint32_t shine=0x6ac4f4ff,shadow=0x003665ff;
+    box(x+edge*2,y+edge*2,w,h,0,0x000000ff);
+    box(x+edge,y+edge,w,h,0,shadow);
+    box(x,y,w,h,0,shine);
+    box(x+edge,y+edge,w-edge,h-edge,0,0x4777efff);
+    for(int i=0;i<4;i++){
+        int u=x+(i&1?w-4*edge:3*edge),v=y+(i&2?h-4*edge:3*edge);
+        box(u,v,edge*2,edge*2,0,shadow);
+        box(u-edge,v-edge,edge*2,edge*2,0,shine);
+    }
+}
+static void party_rail(int y){
+    box(0,y,PANEL_W,36,0,0xff9200ff);
+    box(2,y+2,PANEL_W-2,34,0,0x9e6300ff);
+    box(2,y+2,PANEL_W-4,32,0,0xfac100ff);
+    for(int i=0;i<4;i++){
+        int u=i&1?1274:5,v=y+(i&2?30:5);
+        box(u,v,3,3,0,0x895100ff);
+        box(u-1,v-1,2,2,0,0xff9000ff);
+    }
+}
+static void party_frame(int center,bool ready,bool online){
+    uint32_t pixels[64][64]={0};
+    static const int cut[]={4,2,1,1};
+    for(int y=0;y<64;y++)for(int x=0;x<64;x++){
+        int a=x<32?x:63-x,b=y<32?y:63-y;
+        if(b<4 && a<cut[b])continue;
+        bool outer_light=(x<2 || y<2) && x+y<62;
+        bool outer_dark=(x>=62 || y>=62) && x+y>=62;
+        uint32_t fill;
+        if(ready){
+            if(a>=8 && b>=8)continue;
+            bool yellow=(a>=20 || b>=20);
+            if(x<4 || y<4)fill=yellow?0xf0f0dfff:0xefb680ff;
+            else if(x>=60 || y>=60)fill=yellow?0xef8d14ff:0x940707ff;
+            else fill=yellow?0xfff500ff:0xf00000ff;
+        }else{
+            if(a>=8 && b>=8)continue;
+            bool inner=x>=7 && x<57 && y>=7 && y<57;
+            bool light=inner?(x==56 || y==56):outer_light;
+            bool dark=inner?!light:outer_dark;
+            fill=light?0x45849aff:dark?0x00314dff:0x30539fff;
+            if(!online)fill=light?0x818994ff:dark?0x203044ff:0x48566bff;
+        }
+        pixels[y][x]=color(fill);
+    }
+    stamp(&pixels[0][0],64,64,64,center-124,224,248,248);
+}
+static void menu_arrow(int left,int top,int dir){
+    uint32_t pixels[24][16]={0};
+    for(int y=0;y<24;y++)for(int x=0;x<16;x++){
+        int d=y<12?y:23-y;
+        if(x<10-d || (x>=15 && d<2) || (d==0 && x<11))continue;
+        uint32_t fill=0x000000ff;
+        if(x>=12-d && x<15 && d>0)
+            fill=x==14 || y==1?0xffffeaff:y>11 && x<14-d?0xf28d00ff:0xfff500ff;
+        pixels[y][dir<0?x:15-x]=color(fill);
+    }
+    stamp(&pixels[0][0],16,16,24,left,top,28,44);
+}
+static void party_arrow(int center,int dir){
+    menu_arrow(center+(dir<0?-142:116),306,dir);
+}
+static void party_portrait(int center,int who,bool online){
+    if(!party_select.faces)return;
+    const uint16_t *face=party_select.faces+who*24*24;
+    uint32_t pixels[24][24];
+    for(int j=0;j<24*24;j++){
+        unsigned c=face[j];
+        uint32_t rgb=((c&31)<<3)|(((c>>5)&31)<<11)|(((c>>10)&31)<<19);
+        pixels[j/24][j%24]=c&32768?(online?rgb:rgb>>1)|0xff000000:0;
+    }
+    int side=who==1?160:148;
+    int x=center-side/2+(who==1?3:-4);
+    stamp(&pixels[0][0],24,24,24,x,337-side/2,side,side);
+}
+static void party_back(void){
+    party_panel(998,642,150,44,2);
+    box(1012,650,33,33,0,0x000000ff);
+    box(1010,647,33,33,0,0xffdc5aff);
+    box(1012,649,30,30,0,0xf88c16ff);
+    static const uint16_t arrow[]={0xffc,0x7f8,0x3fc,0x1fe,0x0cf,0x047,0x007,0x307,0x78f,0x7fe,0x3fc,0x1f8};
+    for(int pass=0;pass<2;pass++)for(int v=0;v<12;v++)for(int u=0;u<12;u++)
+        if(arrow[v]&(0x800>>u))box(1015+u*2-pass,654+v*2-pass,pass?2:3,pass?2:3,0,pass?0xdc0000ff:0x7e0000ff);
+    menu_word("Back",1047,648,94,34,LETTER_WHITE);
+}
+static void pairing_panel(void){
+    PartySelect *s=&party_select;
+    char line[64];
+    label(640,62,43,white,"Controller setup",true);
+    label(640,204,36,white,s->count==2?"Mario vs. Luigi":"Adventure",true);
+    label(640,274,29,white,"HOME   /   Controllers   /   Change Grip/Order",true);
+    label(640,322,24,white,"Pair with L + R or use SL + SR on a sideways Joy-Con.",true);
+    for(int i=0;i<s->count;i++){
+        int x=640+94*(2*i-s->count+1);
+        party_panel(x-74,374,144,74,3);
+        seat_badge(i,x,410);
+        label(x,485,21,white,(unsigned)i<s->connected?"Connected":"Waiting",true);
+    }
+    snprintf(line,sizeof line,"%u connected     /     %s",s->connected,s->count==2?"2 players":"2 to 4 players");
+    label(640,540,26,white,line,true);
+    label(640,678,27,0x172343ff,s->connected>=2?"A   Continue          B   Back":"Connect at least two controllers          B   Back",true);
+}
+static void draw_multiplayer(void){
+    PartySelect *s=&party_select;
+    party_background();
+    party_rail(97);party_rail(573);
+    if(s->mode==PARTY_PAIRING){pairing_panel();return;}
+    char count[]={(char)('0'+s->count),0};
+    menu_word(count,19,18,39,45,LETTER_GOLD);
+    menu_word("PLAYERS",73,21,216,42,LETTER_ORANGE);
+    static const int ends[][2]={{64,162},{35,238},{8,294},{5,336},{1,355},{0,343},
+                                {0,325},{4,291},{8,201},{15,169},{44,155}};
+    for(int i=0;i<11;i++)
+        box(925+ends[i][0],12+i*4,ends[i][1]-ends[i][0],4,0,0x00b1a9ff);
+    menu_word("X",950,14,39,39,LETTER_GOLD);
+    menu_word("CONTROLLERS",1001,20,203,27,LETTER_ORANGE);
+    menu_word("Choose a character",454,145,371,33,LETTER_WHITE);
+    for(int i=0;i<s->count;i++){
+        int x=party_center(i);
+        bool ready=s->ready&(1u<<i),online=s->connected&(1u<<i);
+        party_frame(x,ready,online);
+        party_portrait(x,s->who[i],online);
+        party_panel(x-67,203,136,40,2);
+        seat_badge(i,x+2,224);
+        if(can_change(i)){party_arrow(x,-1);party_arrow(x,1);}
+        int y=ready?485:488;
+        party_panel(x-79,y,150,55,3);
+        if(!online)menu_word("Reconnect",x-73,y+11,140,33,LETTER_WHITE);
+        else if(ready)menu_word("Quit",x-49,y+9,98,38,LETTER_YELLOW);
+        else menu_word("OK",x-37,y+9,69,38,LETTER_YELLOW);
+    }
+    if(s->ready==(1u<<s->count)-1)
+        menu_word(s->mode==PARTY_VERSUS?"P1 A  Choose rules":"P1 A  Choose file",464,648,352,34,LETTER_WHITE);
+    party_back();
 }

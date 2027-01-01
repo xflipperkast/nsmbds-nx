@@ -43,7 +43,7 @@ static void load_art(void){
 }
 enum { LIBRARY, BUILD, PALETTE, OPTIONS, DISCARD, RESET, COPY, CONTENT, ENEMY_SIZE, EXIT_EDITOR };
 enum { GX=16,GY=86,CELL=40,VISIBLE=28,HIGH=14,STEPS=40 };
-bool editor_title,editor_active,editor_playing;
+bool editor_active,editor_playing;
 static Level draft,history[STEPS],cards[9];
 static int area;
 #define course (draft.rooms[area])
@@ -81,7 +81,7 @@ static void page_read(void){
     for(int i=0;i<9;i++)status[i]=level_read(slot/9*9+i,cards+i);
 }
 void editor_open(bool resume){
-    editor_title=false;editor_active=true;
+    editor_active=true;
     notice=NULL;stroke=dragging=from_bar=drop=moving=false;
     mode=resume?BUILD:LIBRARY;
     load_art();
@@ -491,9 +491,30 @@ int editor_step(unsigned down,unsigned held,int tx,int ty,bool tap,void *data,vo
     return 0;
 }
 static void button(int x,int y,int w,int h,uint32_t fill){
-    box(x,y,w,h,13,ink);
-    box(x+3,y+3,w-6,h-8,11,fill);
-    box(x+9,y+5,w-18,3,1,0xffefb5ff);
+    box(x,y,w,h,6,0x080810ff);
+    box(x+3,y+3,w-6,h-9,3,fill==gold?0xd66400ff:0x987040ff);
+    box(x+3,y+3,w-9,h-12,3,fill);
+    box(x+6,y+3,w-12,3,0,fill==gold?0xffff7bff:0xffffffff);
+    box(x+3,y+6,3,h-18,0,0xffefb5ff);
+}
+// Title menu OBJ tiles, including the flared end and shaded shaft.
+static void editor_pipe(int x,int y,int w,int h,int bank){
+    for(int j=0;j<h;j++)for(int i=0;i<w;i++){
+        int u=i*32/h;
+        int c=obj_dot(pipes,0,32,u<16?u:16+(u&15),j*32/h);
+        if(c)surface[(y+j)*PANEL_W+x+i]=pipe_colors[bank][c];
+    }
+}
+static void editor_wall(int x,int y,int w,int h){
+    for(int j=y;j<y+h;j++)for(int i=x;i<x+w;i++)
+        surface[j*PANEL_W+i]=wall[(j/2)&63][(i/2)&31]|0xff000000;
+}
+static void editor_backdrop(void){
+    party_background();
+    party_rail(573);
+    editor_wall(0,609,1280,111);
+    party_rail(69);
+    party_panel(0,0,1274,68,3);
 }
 static void pencil(int x,int y){
     // Pixel pencil over a construction block, drawn at two pixels per dot.
@@ -533,28 +554,33 @@ static void fallback_icon(int x,int y,int id){
 void editor_draw(uint32_t *pixels){
     surface=pixels;
     memset(surface,0,PANEL_W*PANEL_H*4);
-    if(!editor_active){
-        button(982,628,274,68,gold);pencil(994,640);
-        label(1050,671,25,ink,"Level Editor",false);
-        box(1202,642,38,38,18,ink);label(1221,670,24,paper,"X",true);
-        return;
-    }
+    if(!editor_active)return;
     char text[96];
-    box(0,0,1280,720,0,0x24314fff);
-    for(int y=0;y<720;y+=32)for(int x=0;x<1280;x+=32)
-        if((x+y)%64)box(x,y,32,y==704?16:32,0,0x293755ff);
-    box(0,0,1280,69,0,gold);box(0,66,1280,4,0,ink);
-    pencil(24,13);
-    label(84,46,32,ink,mode==COPY?"Save a copy":"Level Editor",false);
     if(mode==LIBRARY || mode==COPY){
-        button(540,5,220,58,paper);label(650,42,22,ink,mode==COPY?"B   Back":"B   Exit",true);
-        snprintf(text,sizeof text,"L    Page %02d / 11    R",slot/9+1);label(1100,45,24,ink,text,true);
+        editor_backdrop();
+        pencil(27,14);
+        if(mode==COPY)label(90,47,33,gold,"Save a copy",false);
+        else{
+            uint8_t caption[144*16]={0};
+            uint32_t logo[16][116];
+            editor_caption(caption);
+            for(int j=0;j<16;j++)for(int i=0;i<116;i++){
+                int c=caption[144*j+i];
+                logo[j][i]=c?color(c==1?0x000000ff:0xffe630ff):0;
+            }
+            stamp(&logo[0][0],116,116,16,90,9,348,48);
+        }
+        editor_pipe(540,5,220,58,1);
+        label(655,42,22,white,mode==COPY?"B   Back":"B   Exit",true);
+        snprintf(text,sizeof text,"L    Page %02d / 11    R",slot/9+1);label(1100,45,24,white,text,true);
         for(int i=0;i<9;i++){
             int n=slot/9*9+i,x=64+i%3*384,y=106+i/3*170;
             Room *l=cards[i].rooms;
             button(x,y,364,151,n==slot?gold:paper);
-            snprintf(text,sizeof text,"%02d",n+1);label(x+18,y+39,25,ink,text,false);
-            label(x+77,y+38,21,ink,status[i]==1?themes[l->theme].name:status[i]?"Unreadable":"New course",false);
+            editor_pipe(x+9,y+8,345,42,n==slot?1:3);
+            if(n==slot)menu_arrow(x-27,y+50,1);
+            snprintf(text,sizeof text,"%02d",n+1);label(x+38,y+37,23,white,text,false);
+            label(x+92,y+36,21,white,status[i]==1?themes[l->theme].name:status[i]?"Unreadable":"New course",false);
             if(status[i]==1){
                 landscape(l->theme,x+16,y+52,332,80,0);
                 for(int v=0;v<ROWS;v++)for(int u=0;u<l->width;u++){
@@ -562,9 +588,10 @@ void editor_draw(uint32_t *pixels){
                     if(id)box(x+16+u*332/l->width,y+52+v*4,(332+l->width-1)/l->width,4,0,id>=EXTRA?(pipe_part(id)?0x23ba76ff:0xf16342ff):paint_color[base_tool(id)]);
                 }
                 box(x+16+l->gx*332/l->width,y+58,3,68,0,paper);
-            }else label(x+182,y+106,45,ink,status[i]?"!":"+",true);
+            }else if(!status[i] && art)part(x+155,y+66,QUESTION,54,false);
+            else label(x+182,y+112,45,ink,status[i]?"!":"+",true);
         }
-        label(640,653,24,paper,mode==COPY?"A   Save in empty slot       B   Cancel":"A   Create or edit        +   Play        B   Title screen",true);
+        label(640,659,24,ink,mode==COPY?"A   Save in empty slot       B   Cancel":"A   Create or edit        +   Play        B   Title screen",true);
     }else{
         if(mode!=PALETTE)canvas();
         if(mode==ENEMY_SIZE){
@@ -592,28 +619,29 @@ void editor_draw(uint32_t *pixels){
             label(640,153,29,ink,brick?"Brick contents":"Question block contents",true);
             for(int i=0;i<(brick?CONTENTS:CONTENTS-1);i++){
                 int x=160+i%3*320,y=184+i/3*80;
-                box(x,y,308,71,10,choice==i?gold:0xefe3c6ff);
-                label(x+154,y+44,22,ink,contents[i],true);
+                static const int icons[]={COIN,PICKUP,PICK_FIRE,PICK_STAR,PICK_LIFE,PICK_MINI,PICK_MEGA,PICK_SHELL,COIN,VINE,MULTI,BRICK};
+                button(x,y,308,71,choice==i?gold:0xefe3c6ff);
+                part(x+14,y+11,icons[i],44,false);
+                label(x+69,y+42,21,ink,contents[i],false);
             }
             label(640,551,20,ink,"A   Apply       B   Cancel",true);
         }else if(mode==PALETTE){
             const Category *group=&categories[tab];
             int n=category_count(tab),page=choice/PAGE_SIZE,pages=(n+PAGE_SIZE-1)/PAGE_SIZE;
-            box(0,0,1280,720,0,0x182940ff);
-            label(40,54,30,paper,"Parts",false);
+            editor_backdrop();
+            menu_word("Parts",38,13,137,43,LETTER_GOLD);
             label(947,50,21,paper,"L / R    Change category",false);
             for(int i=0;i<TABS;i++){
                 int x=40+200*i;
-                box(x,84,191,65,21,i==tab?categories[i].color:0x354968ff);
-                box(x+22,139,147,5,2,categories[i].color);
+                button(x,84,191,65,i==tab?categories[i].color:0x354968ff);
                 snprintf(text,sizeof text,"%s  %d",categories[i].name,category_count(i));
                 label(x+95,124,21,i==tab?ink:paper,text,true);
             }
             for(int i=0;i<PAGE_SIZE && page*PAGE_SIZE+i<n;i++){
                 int j=page*PAGE_SIZE+i,id=group->ids[j];
                 int x=40+i%5*240,y=165+i/5*130;
-                box(x,y,230,120,18,j==choice?gold:0x394b68ff);
-                box(x+5,y+5,220,110,14,j==choice?0xffefb5ff:paper);
+                button(x,y,230,120,j==choice?gold:paper);
+                if(j==choice)menu_arrow(x+13,y+22,1);
                 part(x+82,y+11,id,66,false);
                 label(x+115,y+104,strlen(tools[id])>14?18:20,ink,tools[id],true);
             }
@@ -633,15 +661,16 @@ void editor_draw(uint32_t *pixels){
                 pick==UNDERPIPE?"Press Down on the pipe to travel underground.":
                 pick==GOOMBA || pick==BOMB || pick==PLANT || pick==FIRE_PLANT?"Paint onto a solid pipe to add this enemy." :
                 tab==2?"Tap an enemy to select it. Use ZL and ZR for more enemies.":"Choose a part, then tap or press A to place it.";
-            label(640,655,21,group->color,hint,true);
-            label(640,700,22,paper,"A   Select        B   Back",true);
+            label(640,655,21,ink,hint,true);
+            label(640,700,22,ink,"A   Select        B   Back",true);
         }else if(mode==OPTIONS){
             button(280,76,720,578,paper);
             label(640,116,24,ink,"Course settings",true);
             static const char *const rows[]={"Theme","Width","Time","Start power","Room","Save a copy","Reset layout","Course library"};
             for(int i=0;i<8;i++){
                 int y=132+i*60;
-                box(310,y,660,54,10,i==row?gold:0xefe3c6ff);
+                button(310,y,660,54,i==row?gold:0xefe3c6ff);
+                if(i==row)menu_arrow(282,y+4,1);
                 label(334,y+36,23,ink,rows[i],false);
                 if(i==0)snprintf(text,sizeof text,"<   %s   >",themes[course.theme].name);
                 if(i==1)snprintf(text,sizeof text,"<   %d tiles   >",course.width);
@@ -665,6 +694,9 @@ void editor_draw(uint32_t *pixels){
             label(640,396,24,ink,"A   Confirm       B   Cancel",true);
         }
     }
-    if(notice)label(640,706,21,gold,notice,true);
+    if(notice){
+        box(160,678,960,38,4,ink);
+        label(640,706,21,gold,notice,true);
+    }
 }
 
