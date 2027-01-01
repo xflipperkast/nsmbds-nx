@@ -250,5 +250,5 @@ Set `NSMB_TEST_LAN=1` for the two-process LAN test. See the [build notes](port/R
 ## Credits
 
 Switch port by xFlippy, based on [tylzars’ New Super Mario Bros. decompilation](https://github.com/tylzars/nsmbds). [Newer Super Mario Bros. DS](https://github.com/Newer-Team/NewerSMBDS) is made by the Newer Team.
-
+Wario and waluigi model: Newluigidev on nsmbhd
 This is an unofficial fan project. New Super Mario Bros. and Nintendo DS are trademarks of Nintendo. Use your own USA or Australia ROM dump.
